@@ -12,11 +12,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Extract Android project ZIP
-        run: |
-          mkdir source
-          unzip -q AA-Visualizer-main.zip -d source
-          test -f source/AA-Visualizer-main/settings.gradle.kts
+      - name: Check project files
+        run: test -f settings.gradle.kts
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -30,7 +27,6 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Create debug keystore
-        working-directory: source/AA-Visualizer-main
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
@@ -40,12 +36,11 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Build debug APK
-        working-directory: source/AA-Visualizer-main
         run: gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: AA-Visualizer-debug-APK
-          path: source/AA-Visualizer-main/app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
