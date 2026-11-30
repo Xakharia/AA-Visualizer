@@ -1,10 +1,13 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AAVisualizerApp
@@ -37,10 +41,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val analysisFrame: StateFlow<AudioAnalysisFrame> = container.analysisEngine.analysisFrame
     val activeInputSource: StateFlow<AudioInputSource> = container.analysisEngine.activeSource
     val engineStatus: StateFlow<String> = container.analysisEngine.statusText
+    val hasActiveProjection: StateFlow<Boolean> = container.analysisEngine.hasActiveProjection
     val dspStatus: StateFlow<String> = container.dspProcessor.dspStatus
     val currentDevice: StateFlow<OutputDeviceType> = container.outputMonitor.currentDevice
     val deviceDetailName: StateFlow<String> = container.outputMonitor.deviceDetailName
     val currentPlayback: StateFlow<PlaybackMetadata> = container.currentPlayback
+    val activeMediaSessions: StateFlow<List<PlaybackMetadata>> = MediaSessionBridge.activeSessionsList
     val profiles: StateFlow<List<EqProfile>> = container.profiles
     val activeProfile: StateFlow<EqProfile> = container.activeProfile
     val eqEnabled: StateFlow<Boolean> = container.eqEnabled
@@ -76,11 +82,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isFullscreen = MutableStateFlow(false)
     val isFullscreen: StateFlow<Boolean> = _isFullscreen.asStateFlow()
 
+    private val _isCarFullscreen = MutableStateFlow(true)
+    val isCarFullscreen: StateFlow<Boolean> = _isCarFullscreen.asStateFlow()
+
     private val _isScreensaverPreview = MutableStateFlow(false)
     val isScreensaverPreview: StateFlow<Boolean> = _isScreensaverPreview.asStateFlow()
 
+    private val _mediaVolumePercent = MutableStateFlow(readMediaVolumePercent())
+    val mediaVolumePercent: StateFlow<Int> = _mediaVolumePercent.asStateFlow()
+
     fun setFullscreen(fullscreen: Boolean) {
         _isFullscreen.value = fullscreen
+    }
+
+    fun setCarFullscreen(fullscreen: Boolean) {
+        _isCarFullscreen.value = fullscreen
     }
 
     fun setScreensaverPreview(active: Boolean) {
@@ -90,11 +106,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSystemStatus() {
         MediaSessionBridge.pollActiveSessions(app)
         container.outputMonitor.refresh()
+        _mediaVolumePercent.value = readMediaVolumePercent()
     }
 
     // Playback Controls
     fun togglePlayPause() {
-        if (activeInputSource.value == AudioInputSource.BUILTIN_GROOVE ||
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE &&
             currentPlayback.value.packageName == app.packageName
         ) {
             container.builtinPlayer.togglePlayPause()
@@ -104,37 +121,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun nextTrack() {
-        if (activeInputSource.value == AudioInputSource.BUILTIN_GROOVE ||
-            currentPlayback.value.packageName == app.packageName
-        ) {
-            container.builtinPlayer.nextTrack()
-        } else {
-            MediaSessionBridge.skipNext()
-        }
+        MediaSessionBridge.skipNext()
     }
 
     fun prevTrack() {
-        if (activeInputSource.value == AudioInputSource.BUILTIN_GROOVE ||
-            currentPlayback.value.packageName == app.packageName
-        ) {
-            container.builtinPlayer.prevTrack()
-        } else {
-            MediaSessionBridge.skipPrev()
-        }
+        MediaSessionBridge.skipPrev()
     }
 
-    fun playDemoTrack(index: Int) {
-        viewModelScope.launch {
-            repo.setAudioInputSource(AudioInputSource.BUILTIN_GROOVE)
-            container.analysisEngine.switchSource(AudioInputSource.BUILTIN_GROOVE)
-            container.builtinPlayer.playDemoTrack(index)
-        }
+    fun selectMediaApp(packageName: String) {
+        MediaSessionBridge.selectMediaApp(app, packageName)
     }
 
     fun playLocalAudioUri(uri: Uri) {
         viewModelScope.launch {
-            repo.setAudioInputSource(AudioInputSource.BUILTIN_GROOVE)
-            container.analysisEngine.switchSource(AudioInputSource.BUILTIN_GROOVE)
+            repo.setAudioInputSource(AudioInputSource.LOCAL_FILE)
+            container.analysisEngine.switchSource(AudioInputSource.LOCAL_FILE)
             container.builtinPlayer.playLocalFile(uri)
         }
     }
@@ -142,13 +143,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun switchInputSource(source: AudioInputSource) {
         viewModelScope.launch {
             repo.setAudioInputSource(source)
-            if (source != AudioInputSource.BUILTIN_GROOVE) {
+            if (source != AudioInputSource.LOCAL_FILE) {
                 container.builtinPlayer.pause()
             }
-            if (source != AudioInputSource.PLAYBACK_CAPTURE) {
-                val extSession = MediaSessionBridge.externalSessionId.value
-                container.analysisEngine.switchSource(source, externalSessionId = extSession)
-            }
+            val extSession = MediaSessionBridge.externalSessionId.value
+            container.analysisEngine.switchSource(source, externalSessionId = extSession)
         }
     }
 
@@ -161,12 +160,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 putExtra(AudioMonitorService.EXTRA_RESULT_CODE, resultCode)
                 putExtra(AudioMonitorService.EXTRA_DATA_INTENT, data)
             }
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 app.startForegroundService(intent)
             } else {
                 app.startService(intent)
             }
         }
+    }
+
+    fun adjustMediaVolume(deltaSteps: Int): Int {
+        if (deltaSteps == 0) return _mediaVolumePercent.value
+        val audioMgr = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioMgr != null) {
+            val direction = if (deltaSteps > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+            runCatching {
+                audioMgr.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            }
+        }
+        val updated = readMediaVolumePercent()
+        _mediaVolumePercent.value = updated
+        return updated
+    }
+
+    private fun readMediaVolumePercent(): Int {
+        val audioMgr = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 50
+        val max = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+        return ((cur.toFloat() / max.toFloat()) * 100f).roundToInt()
     }
 
     // Equalizer & Profiles
@@ -289,10 +309,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.setAutoEqSwitch(enabled) }
     }
 
-    // Visualizer config
+    // Visualizer config & Favorites
     fun selectVisualizerStyle(index: Int) {
         viewModelScope.launch {
             repo.updateVisualizerConfig { it.copy(styleIndex = index.coerceIn(0, 23)) }
+        }
+    }
+
+    fun toggleFavoriteStyle(index: Int) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                val updatedFavs = cfg.favoriteStyleIndices.toMutableSet().apply {
+                    if (contains(index)) remove(index) else add(index)
+                }
+                val nextOnly = if (updatedFavs.isEmpty()) false else cfg.favoritesOnlyMode
+                val nextStyle = if (nextOnly && cfg.styleIndex !in updatedFavs) {
+                    updatedFavs.first()
+                } else {
+                    cfg.styleIndex
+                }
+                cfg.copy(
+                    favoriteStyleIndices = updatedFavs,
+                    favoritesOnlyMode = nextOnly,
+                    styleIndex = nextStyle
+                )
+            }
+        }
+    }
+
+    fun setFavoritesOnlyMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                if (enabled && cfg.favoriteStyleIndices.isEmpty()) {
+                    // Add current style as initial favorite so Favorites Only works smoothly in 1 tap
+                    cfg.copy(
+                        favoriteStyleIndices = setOf(cfg.styleIndex),
+                        favoritesOnlyMode = true
+                    )
+                } else {
+                    val nextStyle = if (enabled && cfg.styleIndex !in cfg.favoriteStyleIndices) {
+                        cfg.favoriteStyleIndices.first()
+                    } else {
+                        cfg.styleIndex
+                    }
+                    cfg.copy(
+                        favoritesOnlyMode = enabled,
+                        styleIndex = nextStyle
+                    )
+                }
+            }
+        }
+    }
+
+    fun cycleVisualizer(delta: Int) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                val available = cfg.displayableStyles()
+                if (available.isEmpty()) return@updateVisualizerConfig cfg
+                val curIdx = available.indexOfFirst { it.index == cfg.styleIndex }
+                val baseIdx = if (curIdx >= 0) curIdx else 0
+                val targetIdx = ((baseIdx + delta) % available.size + available.size) % available.size
+                cfg.copy(styleIndex = available[targetIdx].index)
+            }
+        }
+    }
+
+    fun setVisualizerIntensity(intensity: Float) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(intensity = intensity.coerceIn(0.3f, 2.0f)) }
         }
     }
 

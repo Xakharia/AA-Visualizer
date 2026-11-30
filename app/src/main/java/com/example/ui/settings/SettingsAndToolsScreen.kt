@@ -6,12 +6,15 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -87,23 +90,12 @@ fun SettingsAndToolsScreen(
     screensaverPreview: Boolean,
     onSetScreensaverPreview: (Boolean) -> Unit,
     onSelectInputSource: (AudioInputSource) -> Unit,
+    onPickLocalFile: (Uri) -> Unit,
     onMediaProjectionResult: (Int, Intent) -> Unit,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-
-    val recordAudioLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            if (granted) onSelectInputSource(activeSource)
-        }
-    )
-
-    val notificationPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { }
-    )
 
     val projectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -113,6 +105,30 @@ fun SettingsAndToolsScreen(
                 onMediaProjectionResult(result.resultCode, data)
             }
         }
+    )
+
+    val recordAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                if (activeSource == AudioInputSource.PLAYBACK_CAPTURE) {
+                    val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                } else {
+                    onSelectInputSource(activeSource)
+                }
+            }
+        }
+    )
+
+    val localAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri -> uri?.let(onPickLocalFile) }
+    )
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { }
     )
 
     if (screensaverPreview) {
@@ -157,16 +173,25 @@ fun SettingsAndToolsScreen(
                             .fillMaxWidth()
                             .clickable {
                                 when (src) {
-                                    AudioInputSource.BUILTIN_GROOVE -> onSelectInputSource(src)
+                                    AudioInputSource.LOCAL_FILE -> {
+                                        onSelectInputSource(src)
+                                        localAudioPicker.launch(arrayOf("audio/*"))
+                                    }
                                     AudioInputSource.EXTERNAL_SESSION,
                                     AudioInputSource.MICROPHONE -> {
                                         onSelectInputSource(src)
-                                        recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     }
                                     AudioInputSource.PLAYBACK_CAPTURE -> {
-                                        recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                        projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                                        onSelectInputSource(src)
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                                        } else {
+                                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     }
                                 }
                             }

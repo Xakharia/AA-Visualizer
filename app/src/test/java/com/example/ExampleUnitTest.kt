@@ -2,9 +2,11 @@ package com.example
 
 import com.example.audio.FftProcessor
 import com.example.data.remote.LrcParser
+import com.example.model.AudioInputSource
 import com.example.model.EQ_BANDS_10
 import com.example.model.PredefinedProfiles
 import com.example.model.ProfileCategory
+import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,10 +29,25 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun visualizerCollectionHas24UniqueStyles() {
+    fun visualizerCollectionHas24UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
         assertEquals(24, styles.size)
         assertEquals(24, styles.map { it.index }.distinct().size)
+
+        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 19), favoritesOnlyMode = false)
+        assertEquals(24, cfgAll.displayableStyles().size)
+
+        val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
+        assertEquals(listOf(2, 5, 19), cfgFavOnly.displayableStyles().map { it.index })
+
+        val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
+        assertEquals(24, cfgEmptyFavFallback.displayableStyles().size)
+    }
+
+    @Test
+    fun defaultInputSourceIsInternalAudioCaptureAndNoSampleSourceExists() {
+        assertEquals(AudioInputSource.PLAYBACK_CAPTURE, AudioInputSource.entries.first())
+        assertTrue(AudioInputSource.entries.none { it.name.contains("BUILTIN") })
     }
 
     @Test

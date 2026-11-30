@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +41,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -68,13 +71,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.audio.BUILTIN_DEMO_TRACKS
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.LyricsUiState
@@ -105,9 +108,11 @@ fun VisualizerScreen(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
-    onPlayDemoTrack: (Int) -> Unit,
     onPickLocalFile: (Uri) -> Unit,
     onSelectStyle: (Int) -> Unit,
+    onToggleFavorite: (Int) -> Unit,
+    onSetFavoritesOnly: (Boolean) -> Unit,
+    onCycleVisualizer: (Int) -> Unit,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -141,14 +146,20 @@ fun VisualizerScreen(
             phase = phase,
             peaks = peaks,
             onExitFullscreen = onToggleFullscreen,
-            onTogglePlayPause = onTogglePlayPause
+            onTogglePlayPause = onTogglePlayPause,
+            onCycleVisualizer = onCycleVisualizer
         )
         return
     }
 
-    val filteredStyles = remember(selectedCategory) {
-        if (selectedCategory == null) VisualizerStyle.entries
-        else VisualizerStyle.entries.filter { it.category == selectedCategory }
+    val filteredStyles = remember(selectedCategory, config.favoritesOnlyMode, config.favoriteStyleIndices) {
+        val base = if (config.favoritesOnlyMode && config.favoriteStyleIndices.isNotEmpty()) {
+            VisualizerStyle.entries.filter { it.index in config.favoriteStyleIndices }
+        } else {
+            VisualizerStyle.entries
+        }
+        if (selectedCategory == null) base
+        else base.filter { it.category == selectedCategory }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -172,6 +183,7 @@ fun VisualizerScreen(
                     engineStatus = engineStatus,
                     onToggleFullscreen = onToggleFullscreen,
                     onOpenCustomize = { showCustomizeSheet = true },
+                    onCycleVisualizer = onCycleVisualizer,
                     modifier = Modifier
                         .weight(1.3f)
                         .fillMaxHeight()
@@ -189,15 +201,18 @@ fun VisualizerScreen(
                         onTogglePlayPause = onTogglePlayPause,
                         onPrevTrack = onPrevTrack,
                         onNextTrack = onNextTrack,
-                        onPlayDemo = onPlayDemoTrack,
                         onOpenFilePicker = { audioPicker.launch(arrayOf("audio/*")) }
                     )
                     StyleSelectorSection(
                         styles = filteredStyles,
                         selectedStyleIndex = config.styleIndex,
+                        favoriteStyleIndices = config.favoriteStyleIndices,
+                        favoritesOnlyMode = config.favoritesOnlyMode,
                         selectedCategory = selectedCategory,
                         onSelectCategory = { selectedCategory = it },
-                        onSelectStyle = onSelectStyle
+                        onSelectStyle = onSelectStyle,
+                        onToggleFavorite = onToggleFavorite,
+                        onSetFavoritesOnly = onSetFavoritesOnly
                     )
                 }
             }
@@ -220,6 +235,7 @@ fun VisualizerScreen(
                     engineStatus = engineStatus,
                     onToggleFullscreen = onToggleFullscreen,
                     onOpenCustomize = { showCustomizeSheet = true },
+                    onCycleVisualizer = onCycleVisualizer,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(270.dp)
@@ -231,16 +247,19 @@ fun VisualizerScreen(
                     onTogglePlayPause = onTogglePlayPause,
                     onPrevTrack = onPrevTrack,
                     onNextTrack = onNextTrack,
-                    onPlayDemo = onPlayDemoTrack,
                     onOpenFilePicker = { audioPicker.launch(arrayOf("audio/*")) }
                 )
 
                 StyleSelectorSection(
                     styles = filteredStyles,
                     selectedStyleIndex = config.styleIndex,
+                    favoriteStyleIndices = config.favoriteStyleIndices,
+                    favoritesOnlyMode = config.favoritesOnlyMode,
                     selectedCategory = selectedCategory,
                     onSelectCategory = { selectedCategory = it },
-                    onSelectStyle = onSelectStyle
+                    onSelectStyle = onSelectStyle,
+                    onToggleFavorite = onToggleFavorite,
+                    onSetFavoritesOnly = onSetFavoritesOnly
                 )
                 Spacer(Modifier.height(12.dp))
             }
@@ -269,11 +288,23 @@ private fun VisualizerStageCard(
     engineStatus: String,
     onToggleFullscreen: () -> Unit,
     onOpenCustomize: () -> Unit,
+    onCycleVisualizer: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val bgColor = if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex)
+    var dragAccumulator by remember { mutableFloatStateOf(0f) }
     Surface(
-        modifier = modifier,
+        modifier = modifier.pointerInput(Unit) {
+            detectHorizontalDragGestures(
+                onDragStart = { dragAccumulator = 0f },
+                onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
+                onDragEnd = {
+                    if (dragAccumulator > 64f) onCycleVisualizer(-1)
+                    else if (dragAccumulator < -64f) onCycleVisualizer(1)
+                    dragAccumulator = 0f
+                }
+            )
+        },
         shape = RoundedCornerShape(24.dp),
         color = bgColor,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
@@ -413,7 +444,6 @@ private fun PlaybackControlCard(
     onTogglePlayPause: () -> Unit,
     onPrevTrack: () -> Unit,
     onNextTrack: () -> Unit,
-    onPlayDemo: (Int) -> Unit,
     onOpenFilePicker: () -> Unit
 ) {
     Surface(
@@ -429,7 +459,7 @@ private fun PlaybackControlCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = playback.appLabel.uppercase(),
+                        text = "${playback.appLabel.uppercase()} • ${playback.status.label.uppercase()}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -440,7 +470,8 @@ private fun PlaybackControlCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = playback.artist,
+                        text = listOf(playback.artist, playback.album).filter { it.isNotBlank() }.joinToString(" • ")
+                            .ifEmpty { activeSource.label },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -472,25 +503,25 @@ private fun PlaybackControlCard(
                 }
             }
 
-            // Quick synth tracks + local audio file button for instant live testing
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(
-                        selected = false,
-                        onClick = onOpenFilePicker,
-                        label = { Text("Pick Audio File") },
-                        leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.testTag("pick_audio_file_chip")
-                    )
-                }
-                items(BUILTIN_DEMO_TRACKS) { demo ->
-                    val isCurrent = playback.title == demo.title && activeSource == AudioInputSource.BUILTIN_GROOVE
-                    FilterChip(
-                        selected = isCurrent,
-                        onClick = { onPlayDemo(demo.id) },
-                        label = { Text(demo.title) }
-                    )
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = activeSource == AudioInputSource.LOCAL_FILE,
+                    onClick = onOpenFilePicker,
+                    label = { Text("Pick Local Audio File") },
+                    leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("pick_audio_file_chip")
+                )
+                Text(
+                    text = "Swipe visualizer left/right to switch style",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -500,21 +531,44 @@ private fun PlaybackControlCard(
 private fun StyleSelectorSection(
     styles: List<VisualizerStyle>,
     selectedStyleIndex: Int,
+    favoriteStyleIndices: Set<Int>,
+    favoritesOnlyMode: Boolean,
     selectedCategory: VisualizerCategory?,
     onSelectCategory: (VisualizerCategory?) -> Unit,
-    onSelectStyle: (Int) -> Unit
+    onSelectStyle: (Int) -> Unit,
+    onToggleFavorite: (Int) -> Unit,
+    onSetFavoritesOnly: (Boolean) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "24 Visualizer Engines",
-            style = MaterialTheme.typography.titleMedium
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (favoritesOnlyMode) "Favorite Visualizers (${styles.size})" else "24 Visualizer Engines",
+                style = MaterialTheme.typography.titleMedium
+            )
+            FilterChip(
+                selected = favoritesOnlyMode,
+                onClick = { onSetFavoritesOnly(!favoritesOnlyMode) },
+                label = { Text("Favorites Only (${favoriteStyleIndices.size})") },
+                leadingIcon = {
+                    Icon(
+                        if (favoritesOnlyMode) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                modifier = Modifier.testTag("favorites_only_chip")
+            )
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 FilterChip(
                     selected = selectedCategory == null,
                     onClick = { onSelectCategory(null) },
-                    label = { Text("All (24)") }
+                    label = { Text("All") }
                 )
             }
             items(VisualizerCategory.entries) { cat ->
@@ -531,6 +585,7 @@ private fun StyleSelectorSection(
         ) {
             items(styles, key = { it.index }) { style ->
                 val selected = style.index == selectedStyleIndex
+                val isFav = style.index in favoriteStyleIndices
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
@@ -541,16 +596,39 @@ private fun StyleSelectorSection(
                         else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                     ),
                     modifier = Modifier
-                        .width(156.dp)
+                        .width(168.dp)
                         .clickable { onSelectStyle(style.index) }
                         .testTag("visualizer_style_${style.index}")
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "#${style.index + 1} • ${style.category.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "#${style.index + 1} • ${style.category.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onToggleFavorite(style.index) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(32.dp)
+                                    .testTag("favorite_star_${style.index}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = if (isFav) "Remove ${style.title} from favorites" else "Add ${style.title} to favorites",
+                                    tint = if (isFav) Color(0xFFFFD54F) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = style.title,
                             style = MaterialTheme.typography.titleMedium,
@@ -673,10 +751,12 @@ private fun FullscreenVisualizerStage(
     phase: Float,
     peaks: FloatArray,
     onExitFullscreen: () -> Unit,
-    onTogglePlayPause: () -> Unit
+    onTogglePlayPause: () -> Unit,
+    onCycleVisualizer: (Int) -> Unit
 ) {
     var showHud by remember { mutableStateOf(true) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         while (true) {
             nowMs = System.currentTimeMillis()
@@ -690,6 +770,17 @@ private fun FullscreenVisualizerStage(
         modifier = Modifier
             .fillMaxSize()
             .background(if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex))
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccum = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                    onDragEnd = {
+                        if (dragAccum > 64f) onCycleVisualizer(-1)
+                        else if (dragAccum < -64f) onCycleVisualizer(1)
+                        dragAccum = 0f
+                    }
+                )
+            }
             .clickable { showHud = !showHud }
     ) {
         if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {

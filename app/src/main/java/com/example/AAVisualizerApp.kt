@@ -14,17 +14,20 @@ import com.example.model.AudioInputSource
 import com.example.model.EqProfile
 import com.example.model.LyricsUiState
 import com.example.model.PlaybackMetadata
+import com.example.model.PlaybackStatus
 import com.example.model.ProfileCategory
 import com.example.service.MediaSessionBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class AppContainer(private val context: Context) {
@@ -66,12 +69,11 @@ class AppContainer(private val context: Context) {
         MediaSessionBridge.externalPlayback,
         analysisEngine.activeSource
     ) { internal, external, src ->
-        if (src != AudioInputSource.BUILTIN_GROOVE && external != null) {
-            external
-        } else if (external != null && external.isPlaying && !internal.isPlaying) {
-            external
-        } else {
-            internal
+        when {
+            src == AudioInputSource.LOCAL_FILE && internal.status != PlaybackStatus.IDLE -> internal
+            external != null -> external
+            internal.status != PlaybackStatus.IDLE -> internal
+            else -> PlaybackMetadata()
         }
     }.stateIn(scope, SharingStarted.Eagerly, PlaybackMetadata())
 
@@ -87,8 +89,17 @@ class AppContainer(private val context: Context) {
         scope.launch {
             repository.ensureSeeded()
             val savedSrc = repository.audioInputSource.first()
-            if (savedSrc == AudioInputSource.BUILTIN_GROOVE) {
-                analysisEngine.switchSource(AudioInputSource.BUILTIN_GROOVE)
+            val extId = MediaSessionBridge.externalSessionId.value
+            analysisEngine.switchSource(savedSrc, externalSessionId = extId)
+        }
+
+        // Keep live playback position ticking for external MediaControllers while playing
+        scope.launch {
+            while (isActive) {
+                delay(250)
+                if (MediaSessionBridge.externalPlayback.value?.isPlaying == true) {
+                    MediaSessionBridge.refreshLivePosition()
+                }
             }
         }
 
@@ -129,13 +140,19 @@ class AppContainer(private val context: Context) {
         // Auto-fetch lyrics when track changes & update active line index smoothly
         scope.launch {
             currentPlayback.collect { meta ->
-                val key = "${meta.artist}|${meta.title}"
-                val autoLyrics = repository.autoLyricsEnabled.first()
-                if (autoLyrics && meta.title.isNotBlank() && key != lastFetchedTrackKey) {
-                    lastFetchedTrackKey = key
-                    loadLyricsFor(meta.title, meta.artist, (meta.durationMs / 1000L).toInt())
+                val hasRealTrack = meta.status != PlaybackStatus.IDLE &&
+                    meta.title.isNotBlank() &&
+                    meta.title != "No Track Playing" &&
+                    meta.title != "No Track Metadata"
+                if (hasRealTrack) {
+                    val key = "${meta.artist}|${meta.title}"
+                    val autoLyrics = repository.autoLyricsEnabled.first()
+                    if (autoLyrics && key != lastFetchedTrackKey) {
+                        lastFetchedTrackKey = key
+                        loadLyricsFor(meta.title, meta.artist, (meta.durationMs / 1000L).toInt())
+                    }
+                    updateActiveLyricLine(meta.positionMs)
                 }
-                updateActiveLyricLine(meta.positionMs)
             }
         }
     }

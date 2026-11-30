@@ -81,20 +81,31 @@ data class VisualizerConfig(
     val backgroundHex: Long = 0xFF070911,
     val useOledBlackBg: Boolean = false,
     val showAlbumArtBg: Boolean = true,
-    val intensity: Float = 1.0f, // 0.3..2.0
-    val sensitivity: Float = 1.1f, // 0.3..2.5
-    val frequencyTilt: Float = 0.0f, // -1.0 (bass focus) .. +1.0 (treble focus)
-    val animationSpeed: Float = 1.0f, // 0.3..2.0
-    val brightness: Float = 1.0f, // 0.2..1.0
-    val transparency: Float = 0.9f, // 0.2..1.0
+    val intensity: Float = 1.0f,
+    val sensitivity: Float = 1.1f,
+    val frequencyTilt: Float = 0.0f,
+    val animationSpeed: Float = 1.0f,
+    val brightness: Float = 1.0f,
+    val transparency: Float = 0.9f,
     val showTrackOverlay: Boolean = true,
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,
     val themeStyle: AppThemeStyle = AppThemeStyle.DARK_STUDIO,
     val customAccentHex: Long = 0xFF00E5FF,
     val carScreenPreset: CarScreenPreset = CarScreenPreset.DEVICE_NATIVE,
-    val screensaverBrightness: Float = 0.65f
+    val screensaverBrightness: Float = 0.65f,
+    val favoriteStyleIndices: Set<Int> = emptySet(),
+    val favoritesOnlyMode: Boolean = false
 ) {
     val activeStyle: VisualizerStyle
         get() = VisualizerStyle.entries.getOrElse(styleIndex) { VisualizerStyle.CLASSIC_BARS }
+
+    fun displayableStyles(): List<VisualizerStyle> {
+        val favs = favoriteStyleIndices.filter { it in 0 until VisualizerStyle.entries.size }
+        return if (favoritesOnlyMode && favs.isNotEmpty()) {
+            VisualizerStyle.entries.filter { it.index in favs }
+        } else {
+            VisualizerStyle.entries
+        }
+    }
 }

@@ -1,15 +1,15 @@
 package com.example.auto
 
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.Session
+import androidx.car.app.SessionInfo
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarColor
-import androidx.car.app.model.Header
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Pane
@@ -25,22 +25,23 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
  * Compliant Android Auto Car App Library Service (androidx.car.app).
- * Note: Android Auto prohibits arbitrary 60 FPS Canvas/OpenGL visualizers on the car head-unit.
- * This service exposes distraction-optimized Track + Lyric status, EQ profile switching, and DSP controls.
+ * Uses Car API Level 1-safe template builders, respects driving list-size limits,
+ * and throttles invalidations to metadata/EQ/lyric line changes only.
  */
 class AAVisualizerCarAppService : CarAppService() {
     override fun createHostValidator(): HostValidator {
-        return if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
-        } else {
-            HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
-        }
+        return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
     }
 
+    override fun onCreateSession(sessionInfo: SessionInfo): Session = AAVisualizerSession()
+
+    @Deprecated("Deprecated in Car App Library 1.2+")
     override fun onCreateSession(): Session = AAVisualizerSession()
 }
 
@@ -55,17 +56,40 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
     private val container = app.container
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    private data class DashboardSnapshot(
+        val title: String,
+        val artist: String,
+        val appLabel: String,
+        val statusLabel: String,
+        val profileId: Long,
+        val profileName: String,
+        val eqOn: Boolean,
+        val lyric: String?
+    )
+
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onCreate(owner: LifecycleOwner) {
                 scope.launch {
-                    container.currentPlayback.collect { invalidate() }
-                }
-                scope.launch {
-                    container.activeProfile.collect { invalidate() }
-                }
-                scope.launch {
-                    container.lyricsState.collect { invalidate() }
+                    combine(
+                        container.currentPlayback,
+                        container.activeProfile,
+                        container.eqEnabled,
+                        container.lyricsState
+                    ) { meta, profile, eqOn, lyrics ->
+                        DashboardSnapshot(
+                            title = meta.title,
+                            artist = meta.artist,
+                            appLabel = meta.appLabel,
+                            statusLabel = meta.status.label,
+                            profileId = profile.id,
+                            profileName = profile.name,
+                            eqOn = eqOn,
+                            lyric = lyrics.lyrics?.lines?.getOrNull(lyrics.activeLineIndex)?.text
+                        )
+                    }
+                        .distinctUntilChanged()
+                        .collect { invalidate() }
                 }
             }
 
@@ -81,13 +105,20 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
         val eqOn = container.eqEnabled.value
         val lyrics = container.lyricsState.value
         val currentLyric = lyrics.lyrics?.lines?.getOrNull(lyrics.activeLineIndex)?.text
-            ?: if (lyrics.isLoading) "Fetching synchronized lyrics..." else "Audio-reactive visualizer active on phone display"
+
+        val subtitle = buildString {
+            if (meta.artist.isNotBlank()) append(meta.artist)
+            if (meta.album.isNotBlank()) {
+                if (isNotEmpty()) append(" • ")
+                append(meta.album)
+            }
+        }.ifEmpty { "${meta.appLabel} • ${meta.status.label}" }
 
         val paneBuilder = Pane.Builder()
             .addRow(
                 Row.Builder()
-                    .setTitle("${meta.title} — ${meta.artist}")
-                    .addText("Source: ${meta.appLabel} • ${container.outputMonitor.currentDevice.value.shortLabel}")
+                    .setTitle(meta.title)
+                    .addText("$subtitle (${meta.status.label})")
                     .build()
             )
             .addRow(
@@ -96,12 +127,17 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
                     .addText("Bass ${profile.bassBoost / 10}% • Smart Bass ${if (profile.smartBassEnabled) "ON" else "OFF"}")
                     .build()
             )
-            .addRow(
+
+        if (!currentLyric.isNullOrBlank()) {
+            paneBuilder.addRow(
                 Row.Builder()
-                    .setTitle("Lyric Line")
+                    .setTitle("Synced Lyric")
                     .addText(currentLyric)
                     .build()
             )
+        }
+
+        paneBuilder
             .addAction(
                 Action.Builder()
                     .setTitle("Switch EQ Profile")
@@ -123,13 +159,9 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
                     .build()
             )
 
-        val header = Header.Builder()
-            .setStartHeaderAction(Action.APP_ICON)
-            .setTitle("AA Visualizer")
-            .build()
-
         return PaneTemplate.Builder(paneBuilder.build())
-            .setHeader(header)
+            .setTitle("AA Visualizer")
+            .setHeaderAction(Action.APP_ICON)
             .build()
     }
 }
@@ -139,13 +171,24 @@ class CarEqProfilesScreen(carContext: CarContext) : Screen(carContext) {
     private val container = app.container
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var selectedCategory: ProfileCategory = ProfileCategory.MUSIC
+    private var pageIndex: Int = 0
 
     override fun onGetTemplate(): Template {
         val profiles = container.profiles.value.filter { it.category == selectedCategory }
         val activeId = container.activeProfileId.value
 
+        val maxListItems = runCatching {
+            carContext.getCarService(ConstraintManager::class.java)
+                .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        }.getOrDefault(6).coerceIn(4, 12)
+
+        val pageSize = (maxListItems - 1).coerceAtLeast(3)
+        val totalPages = ((profiles.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+        pageIndex = pageIndex.coerceIn(0, totalPages - 1)
+        val pageItems = profiles.drop(pageIndex * pageSize).take(pageSize)
+
         val listBuilder = ItemList.Builder()
-        profiles.take(12).forEach { profile ->
+        pageItems.forEach { profile ->
             val marker = if (profile.id == activeId) " (Active)" else ""
             listBuilder.addItem(
                 Row.Builder()
@@ -160,6 +203,18 @@ class CarEqProfilesScreen(carContext: CarContext) : Screen(carContext) {
                     .build()
             )
         }
+        if (totalPages > 1) {
+            listBuilder.addItem(
+                Row.Builder()
+                    .setTitle("Next Page (${pageIndex + 1}/$totalPages)")
+                    .addText("Show more ${selectedCategory.label} profiles")
+                    .setOnClickListener {
+                        pageIndex = (pageIndex + 1) % totalPages
+                        invalidate()
+                    }
+                    .build()
+            )
+        }
 
         val actionStrip = ActionStrip.Builder()
             .addAction(
@@ -168,6 +223,7 @@ class CarEqProfilesScreen(carContext: CarContext) : Screen(carContext) {
                     .setOnClickListener {
                         val cats = ProfileCategory.entries
                         selectedCategory = cats[(cats.indexOf(selectedCategory) + 1) % cats.size]
+                        pageIndex = 0
                         invalidate()
                     }
                     .build()
@@ -176,7 +232,7 @@ class CarEqProfilesScreen(carContext: CarContext) : Screen(carContext) {
 
         return ListTemplate.Builder()
             .setSingleList(listBuilder.build())
-            .setTitle("EQ Profiles • ${selectedCategory.label}")
+            .setTitle("EQ • ${selectedCategory.label}")
             .setHeaderAction(Action.BACK)
             .setActionStrip(actionStrip)
             .build()

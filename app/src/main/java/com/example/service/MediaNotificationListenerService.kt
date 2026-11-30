@@ -11,20 +11,10 @@ import android.service.notification.StatusBarNotification
 
 class MediaNotificationListenerService : NotificationListenerService() {
     private var sessionManager: MediaSessionManager? = null
-    private var currentController: MediaController? = null
-
-    private val controllerCallback = object : MediaController.Callback() {
-        override fun onPlaybackStateChanged(state: PlaybackState?) {
-            MediaSessionBridge.updateFromController(applicationContext, currentController)
-        }
-
-        override fun onMetadataChanged(metadata: MediaMetadata?) {
-            MediaSessionBridge.updateFromController(applicationContext, currentController)
-        }
-    }
+    private val registeredControllers = mutableMapOf<String, Pair<MediaController, MediaController.Callback>>()
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-        attachToBestController(controllers.orEmpty())
+        syncControllers(controllers.orEmpty())
     }
 
     override fun onListenerConnected() {
@@ -35,34 +25,72 @@ class MediaNotificationListenerService : NotificationListenerService() {
             sessionManager = mgr
             val comp = ComponentName(this, MediaNotificationListenerService::class.java)
             mgr.addOnActiveSessionsChangedListener(sessionsListener, comp)
-            attachToBestController(mgr.getActiveSessions(comp))
+            syncControllers(mgr.getActiveSessions(comp))
         }
     }
 
     override fun onListenerDisconnected() {
         runCatching { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) }
-        runCatching { currentController?.unregisterCallback(controllerCallback) }
-        currentController = null
-        MediaSessionBridge.updateFromController(applicationContext, null)
+        clearControllerCallbacks()
+        MediaSessionBridge.updateFromControllers(applicationContext, emptyList())
         MediaSessionBridge.refreshAccessStatus(applicationContext)
         super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        // Session changes are handled directly by OnActiveSessionsChangedListener
+        sbn ?: return
+        MediaSessionBridge.updateFromNotification(applicationContext, sbn)
     }
 
-    private fun attachToBestController(controllers: List<MediaController>) {
-        val chosen = controllers.firstOrNull {
-            it.packageName != packageName &&
-                it.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: controllers.firstOrNull { it.packageName != packageName }
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        sbn ?: return
+        MediaSessionBridge.removeNotification(applicationContext, sbn)
+    }
 
-        if (currentController?.sessionToken != chosen?.sessionToken) {
-            runCatching { currentController?.unregisterCallback(controllerCallback) }
-            currentController = chosen
-            chosen?.registerCallback(controllerCallback)
+    private fun syncControllers(controllers: List<MediaController>) {
+        val activeList = controllers.filter { it.packageName != packageName }
+        val activePkgs = activeList.map { it.packageName }.toSet()
+
+        val stale = registeredControllers.keys.filter { it !in activePkgs }
+        stale.forEach { pkg ->
+            registeredControllers.remove(pkg)?.let { (ctrl, cb) ->
+                runCatching { ctrl.unregisterCallback(cb) }
+            }
         }
-        MediaSessionBridge.updateFromController(applicationContext, chosen)
+
+        activeList.forEach { controller ->
+            val existing = registeredControllers[controller.packageName]
+            if (existing == null || existing.first.sessionToken != controller.sessionToken) {
+                existing?.let { runCatching { it.first.unregisterCallback(it.second) } }
+                val cb = object : MediaController.Callback() {
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        MediaSessionBridge.updateFromControllers(
+                            applicationContext,
+                            registeredControllers.values.map { it.first },
+                            controller.packageName
+                        )
+                    }
+
+                    override fun onMetadataChanged(metadata: MediaMetadata?) {
+                        MediaSessionBridge.updateFromControllers(
+                            applicationContext,
+                            registeredControllers.values.map { it.first },
+                            controller.packageName
+                        )
+                    }
+                }
+                controller.registerCallback(cb)
+                registeredControllers[controller.packageName] = controller to cb
+            }
+        }
+
+        MediaSessionBridge.updateFromControllers(applicationContext, activeList)
+    }
+
+    private fun clearControllerCallbacks() {
+        registeredControllers.values.forEach { (ctrl, cb) ->
+            runCatching { ctrl.unregisterCallback(cb) }
+        }
+        registeredControllers.clear()
     }
 }

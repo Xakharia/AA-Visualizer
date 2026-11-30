@@ -1,45 +1,50 @@
 package com.example.ui.dashboard
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,16 +57,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.model.AudioAnalysisFrame
+import com.example.model.AudioInputSource
 import com.example.model.CarScreenPreset
 import com.example.model.EqProfile
 import com.example.model.LyricsUiState
@@ -74,28 +81,93 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun CarDashboardScreen(
     frame: AudioAnalysisFrame,
     config: VisualizerConfig,
     playback: PlaybackMetadata,
+    activeSessions: List<PlaybackMetadata>,
     activeProfile: EqProfile,
     currentDevice: OutputDeviceType,
+    activeSource: AudioInputSource,
+    hasActiveProjection: Boolean,
+    notificationAccessGranted: Boolean,
+    mediaVolumePercent: Int,
     lyricsState: LyricsUiState,
     albumBitmap: Bitmap?,
     albumColors: Pair<Color?, Color?>,
+    isFullscreen: Boolean,
+    onSetFullscreen: (Boolean) -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
+    onSelectMediaApp: (String) -> Unit,
     onCycleEqProfile: () -> Unit,
+    onCycleVisualizer: (Int) -> Unit,
+    onToggleFavorite: (Int) -> Unit,
+    onSetFavoritesOnly: (Boolean) -> Unit,
+    onSetIntensity: (Float) -> Unit,
+    onAdjustVolume: (Int) -> Int,
+    onSelectInputSource: (AudioInputSource) -> Unit,
+    onPickLocalFile: (Uri) -> Unit,
+    onMediaProjectionResult: (Int, Intent) -> Unit,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
+    onNavigateEqualizer: () -> Unit,
+    onNavigateVisualizerStyles: () -> Unit,
+    onNavigateLyrics: () -> Unit,
+    onNavigateSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var phase by remember { mutableFloatStateOf(0f) }
     val peaks = remember { FloatArray(64) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var carFullscreen by remember { mutableStateOf(false) }
+    var showHud by remember { mutableStateOf(true) }
+    var showInputDialog by remember { mutableStateOf(false) }
+    var volumeBannerPercent by remember { mutableStateOf<Int?>(null) }
+    var styleBannerTitle by remember { mutableStateOf<String?>(null) }
+    var pendingCaptureRequest by remember { mutableStateOf(false) }
+
+    val projectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            val data = result.data
+            if (result.resultCode == Activity.RESULT_OK && data != null) {
+                onMediaProjectionResult(result.resultCode, data)
+            }
+        }
+    )
+
+    val recordAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted && pendingCaptureRequest) {
+                pendingCaptureRequest = false
+                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            } else {
+                pendingCaptureRequest = false
+            }
+        }
+    )
+
+    val localAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri -> uri?.let(onPickLocalFile) }
+    )
+
+    fun launchInternalCaptureFlow() {
+        onSelectInputSource(AudioInputSource.PLAYBACK_CAPTURE)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        } else {
+            pendingCaptureRequest = true
+            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     LaunchedEffect(config.animationSpeed) {
         while (true) {
@@ -108,23 +180,33 @@ fun CarDashboardScreen(
             delay(1000)
         }
     }
+    LaunchedEffect(volumeBannerPercent) {
+        if (volumeBannerPercent != null) {
+            delay(1600)
+            volumeBannerPercent = null
+        }
+    }
+    LaunchedEffect(styleBannerTitle) {
+        if (styleBannerTitle != null) {
+            delay(1500)
+            styleBannerTitle = null
+        }
+    }
 
-    if (carFullscreen) {
-        BackHandler { carFullscreen = false }
+    if (!isFullscreen) {
+        BackHandler { onSetFullscreen(true) }
     }
 
     val clockText = remember(nowMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
     val currentLyric = lyricsState.lyrics?.lines?.getOrNull(lyricsState.activeLineIndex)?.text
-        ?: if (lyricsState.isLoading) "Loading synced lyrics..." else "Audio-reactive automotive dashboard active"
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(if (carFullscreen) 8.dp else 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .then(if (isFullscreen) Modifier else Modifier.padding(12.dp)),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (!carFullscreen) {
-            // Android Auto Screen Size Data Presets (Portrait & Landscape Adaptive Modes)
+        if (!isFullscreen) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -140,7 +222,7 @@ fun CarDashboardScreen(
             }
         }
 
-        val presetRatio = config.carScreenPreset.aspectRatio
+        val presetRatio = if (isFullscreen) null else config.carScreenPreset.aspectRatio
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -157,213 +239,176 @@ fun CarDashboardScreen(
 
             Surface(
                 modifier = containerModifier,
-                shape = RoundedCornerShape(24.dp),
-                color = if (config.useOledBlackBg) Color.Black else Color(0xFF060912),
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                shape = RoundedCornerShape(if (isFullscreen) 0.dp else 24.dp),
+                color = if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex),
+                border = if (isFullscreen) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
             ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val isWideCarLayout = maxWidth > maxHeight
-                    val isUltraWide = (maxWidth / maxHeight.coerceAtLeast(1.dp)) >= 1.9f
+                var totalDx by remember { mutableFloatStateOf(0f) }
+                var totalDy by remember { mutableFloatStateOf(0f) }
+                var volStepAccum by remember { mutableFloatStateOf(0f) }
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(config.styleIndex, config.favoritesOnlyMode) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    totalDx = 0f
+                                    totalDy = 0f
+                                    volStepAccum = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    totalDx += dragAmount.x
+                                    totalDy += dragAmount.y
+                                    if (abs(totalDy) > abs(totalDx) * 1.25f) {
+                                        volStepAccum += dragAmount.y
+                                        if (volStepAccum <= -56f) {
+                                            volumeBannerPercent = onAdjustVolume(1)
+                                            volStepAccum = 0f
+                                        } else if (volStepAccum >= 56f) {
+                                            volumeBannerPercent = onAdjustVolume(-1)
+                                            volStepAccum = 0f
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (abs(totalDx) > abs(totalDy) && abs(totalDx) > 64f) {
+                                        val delta = if (totalDx < 0f) 1 else -1
+                                        onCycleVisualizer(delta)
+                                        val list = config.displayableStyles()
+                                        val cur = list.indexOfFirst { it.index == config.styleIndex }.coerceAtLeast(0)
+                                        val nextStyle = list[((cur + delta) % list.size + list.size) % list.size]
+                                        styleBannerTitle = nextStyle.title
+                                    }
+                                    totalDx = 0f
+                                    totalDy = 0f
+                                    volStepAccum = 0f
+                                }
+                            )
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { showHud = !showHud }
+                ) {
+                    val isWide = maxWidth > maxHeight
 
                     if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
                         Image(
                             bitmap = albumBitmap.asImageBitmap(),
-                            contentDescription = null,
+                            contentDescription = "Album artwork backdrop",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().alpha(0.16f)
+                            modifier = Modifier.fillMaxSize().alpha(0.22f)
                         )
                     }
 
-                    if (isWideCarLayout) {
-                        // Landscape / Android Auto Widescreen Dashboard Layout
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            // Left/Main Visualizer Stage
-                            Box(
-                                modifier = Modifier
-                                    .weight(if (isUltraWide) 1.55f else 1.25f)
-                                    .fillMaxHeight()
-                            ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    renderVisualizerFrame(frame, config, phase, peaks, albumColors.first, albumColors.second)
-                                }
-                                if (config.showClockOverlay) {
-                                    Text(
-                                        text = clockText,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 22.sp,
-                                        color = Color.White.copy(alpha = 0.85f),
-                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                                    )
-                                }
-                            }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        renderVisualizerFrame(frame, config, phase, peaks, albumColors.first, albumColors.second)
+                    }
 
-                            // Right Driver-Friendly Info & Large Controls Pane
+                    if (showHud) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isWide) 180.dp else 280.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))))
+                        )
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showHud,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (isFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                            .padding(14.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            CarAutoTopBar(
+                                clockText = clockText,
+                                config = config,
+                                playback = playback,
+                                activeSource = activeSource,
+                                hasActiveProjection = hasActiveProjection,
+                                notificationAccessGranted = notificationAccessGranted,
+                                activeSessions = activeSessions,
+                                isFullscreen = isFullscreen,
+                                onToggleFavorite = onToggleFavorite,
+                                onSetFavoritesOnly = onSetFavoritesOnly,
+                                onOpenInputDialog = { showInputDialog = true },
+                                onToggleFullscreen = { onSetFullscreen(!isFullscreen) },
+                                onLaunchCaptureAuth = ::launchInternalCaptureFlow,
+                                onOpenNotificationAccess = {
+                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                },
+                                onSelectMediaApp = onSelectMediaApp,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+
                             Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                verticalArrangement = Arrangement.SpaceBetween
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
+                                AnimatedVisibility(visible = volumeBannerPercent != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color.Black.copy(alpha = 0.78f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
                                     ) {
-                                        AlbumThumb(albumBitmap)
-                                        Column {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                             Text(
-                                                playback.title,
-                                                style = MaterialTheme.typography.titleLarge,
+                                                text = "Media Volume ${volumeBannerPercent ?: mediaVolumePercent}%",
+                                                fontFamily = JetBrainsMonoFontFamily,
                                                 color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                "${playback.artist} • ${currentDevice.shortLabel}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = Color.White.copy(alpha = 0.72f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
-                                    IconButton(
-                                        onClick = { carFullscreen = !carFullscreen },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            if (carFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                            contentDescription = "Toggle car fullscreen",
-                                            tint = Color.White
-                                        )
-                                    }
                                 }
-
-                                if (config.showLyricsOverlay) {
+                                AnimatedVisibility(visible = styleBannerTitle != null) {
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = Color.White.copy(alpha = 0.08f)
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color.Black.copy(alpha = 0.78f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
                                     ) {
                                         Text(
-                                            text = currentLyric,
+                                            text = styleBannerTitle.orEmpty(),
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp)
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                         )
                                     }
                                 }
-
-                                CarTransportBar(
-                                    isPlaying = playback.isPlaying,
-                                    activeProfileName = activeProfile.name,
-                                    onPrev = onPrevTrack,
-                                    onPlayPause = onTogglePlayPause,
-                                    onNext = onNextTrack,
-                                    onCycleEq = onCycleEqProfile
-                                )
-                            }
-                        }
-                    } else {
-                        // Portrait Automotive / Split Layout
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Text(
-                                        text = if (config.showClockOverlay) "$clockText • ${currentDevice.shortLabel}" else currentDevice.shortLabel,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = Color.White
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { carFullscreen = !carFullscreen },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(
-                                        if (carFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                        contentDescription = "Toggle car fullscreen",
-                                        tint = Color.White
-                                    )
-                                }
                             }
 
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(vertical = 8.dp)
-                            ) {
-                                renderVisualizerFrame(frame, config, phase, peaks, albumColors.first, albumColors.second)
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                AlbumThumb(albumBitmap)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        playback.title,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        playback.artist,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            if (config.showLyricsOverlay) {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color.White.copy(alpha = 0.08f),
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = currentLyric,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth().padding(12.dp)
-                                    )
-                                }
-                            }
-
-                            CarTransportBar(
-                                isPlaying = playback.isPlaying,
-                                activeProfileName = activeProfile.name,
-                                onPrev = onPrevTrack,
-                                onPlayPause = onTogglePlayPause,
-                                onNext = onNextTrack,
-                                onCycleEq = onCycleEqProfile
+                            CarAutoBottomDeck(
+                                isWide = isWide,
+                                config = config,
+                                playback = playback,
+                                activeProfile = activeProfile,
+                                currentDevice = currentDevice,
+                                activeSource = activeSource,
+                                albumBitmap = albumBitmap,
+                                currentLyric = currentLyric,
+                                onSetIntensity = onSetIntensity,
+                                onPrevTrack = onPrevTrack,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onNextTrack = onNextTrack,
+                                onCycleEqProfile = onCycleEqProfile,
+                                onNavigateVisualizerStyles = onNavigateVisualizerStyles,
+                                onNavigateEqualizer = onNavigateEqualizer,
+                                onNavigateLyrics = onNavigateLyrics,
+                                onNavigateSettings = onNavigateSettings,
+                                modifier = Modifier.align(Alignment.BottomCenter)
                             )
                         }
                     }
@@ -371,90 +416,28 @@ fun CarDashboardScreen(
             }
         }
     }
-}
 
-@Composable
-private fun AlbumThumb(bitmap: Bitmap?) {
-    Surface(
-        modifier = Modifier.size(52.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
-    ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Album art",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CarTransportBar(
-    isPlaying: Boolean,
-    activeProfileName: String,
-    onPrev: () -> Unit,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onCycleEq: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onPrev,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-            ) {
-                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White)
-            }
-            IconButton(
-                onClick = onPlayPause,
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-            ) {
-                Icon(
-                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Play or pause",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-            IconButton(
-                onClick = onNext,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-            ) {
-                Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
-            }
-        }
-
-        OutlinedButton(
-            onClick = onCycleEq,
-            modifier = Modifier.height(48.dp)
-        ) {
-            Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(
-                text = " $activeProfileName",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
+    if (showInputDialog) {
+        CarInputSourceDialog(
+            activeSource = activeSource,
+            onSelect = { src ->
+                showInputDialog = false
+                when (src) {
+                    AudioInputSource.PLAYBACK_CAPTURE -> launchInternalCaptureFlow()
+                    AudioInputSource.MICROPHONE,
+                    AudioInputSource.EXTERNAL_SESSION -> {
+                        onSelectInputSource(src)
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                    AudioInputSource.LOCAL_FILE -> {
+                        onSelectInputSource(src)
+                        localAudioPicker.launch(arrayOf("audio/*"))
+                    }
+                }
+            },
+            onDismiss = { showInputDialog = false }
+        )
     }
 }

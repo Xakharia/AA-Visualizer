@@ -34,11 +34,14 @@ class AudioAnalysisEngine(private val context: Context) {
     private val _analysisFrame = MutableStateFlow(AudioAnalysisFrame())
     val analysisFrame: StateFlow<AudioAnalysisFrame> = _analysisFrame.asStateFlow()
 
-    private val _activeSource = MutableStateFlow(AudioInputSource.BUILTIN_GROOVE)
+    private val _activeSource = MutableStateFlow(AudioInputSource.PLAYBACK_CAPTURE)
     val activeSource: StateFlow<AudioInputSource> = _activeSource.asStateFlow()
 
-    private val _statusText = MutableStateFlow("Built-in Synth Ready")
+    private val _statusText = MutableStateFlow("Tap Authorize to capture internal audio")
     val statusText: StateFlow<String> = _statusText.asStateFlow()
+
+    private val _hasActiveProjection = MutableStateFlow(false)
+    val hasActiveProjection: StateFlow<Boolean> = _hasActiveProjection.asStateFlow()
 
     @Volatile var sensitivity: Float = 1.1f
     @Volatile var frequencyTilt: Float = 0.0f
@@ -49,7 +52,7 @@ class AudioAnalysisEngine(private val context: Context) {
     private var mediaProjection: MediaProjection? = null
 
     fun submitInternalPcm(pcm: ShortArray, length: Int) {
-        if (_activeSource.value == AudioInputSource.BUILTIN_GROOVE) {
+        if (_activeSource.value == AudioInputSource.LOCAL_FILE) {
             _analysisFrame.value = fftProcessor.processPcm16(pcm, length, sensitivity, frequencyTilt)
         }
     }
@@ -63,22 +66,25 @@ class AudioAnalysisEngine(private val context: Context) {
         _activeSource.value = source
 
         when (source) {
-            AudioInputSource.BUILTIN_GROOVE -> {
-                _statusText.value = "Built-in PCM Engine Active"
-            }
-            AudioInputSource.EXTERNAL_SESSION -> {
-                startSessionVisualizer(externalSessionId)
-            }
             AudioInputSource.PLAYBACK_CAPTURE -> {
-                if (projection != null) {
-                    mediaProjection = projection
-                    startPlaybackCapture(projection)
+                val activeProj = projection ?: mediaProjection
+                if (activeProj != null) {
+                    mediaProjection = activeProj
+                    _hasActiveProjection.value = true
+                    startPlaybackCapture(activeProj)
                 } else {
-                    _statusText.value = "Playback Capture requires session consent"
+                    _hasActiveProjection.value = false
+                    _statusText.value = "Internal Audio Capture awaits authorization"
                 }
             }
             AudioInputSource.MICROPHONE -> {
                 startMicCapture()
+            }
+            AudioInputSource.EXTERNAL_SESSION -> {
+                startSessionVisualizer(externalSessionId)
+            }
+            AudioInputSource.LOCAL_FILE -> {
+                _statusText.value = "Local Audio File DSP Ready"
             }
         }
     }
@@ -99,7 +105,7 @@ class AudioAnalysisEngine(private val context: Context) {
             _statusText.value = if (targetSession > 0) {
                 "Visualizer attached to Session $targetSession"
             } else {
-                "Visualizer attached to Output Mix (Session 0)"
+                "Visualizer attached to Output Mix"
             }
             captureJob = scope.launch {
                 val fft = ByteArray(vis.captureSize)
@@ -120,7 +126,7 @@ class AudioAnalysisEngine(private val context: Context) {
             }
         }.onFailure {
             Log.w("AudioAnalysisEngine", "Visualizer attach failed: ${it.message}")
-            _statusText.value = "Session Visualizer unavailable on this device (${it.message})"
+            _statusText.value = "Session Visualizer unavailable (${it.message})"
         }
     }
 
@@ -131,7 +137,7 @@ class AudioAnalysisEngine(private val context: Context) {
             return
         }
         if (!hasRecordAudioPermission()) {
-            _statusText.value = "Grant RECORD_AUDIO permission for Playback Capture"
+            _statusText.value = "Grant RECORD_AUDIO permission for Internal Audio Capture"
             return
         }
 
@@ -139,6 +145,7 @@ class AudioAnalysisEngine(private val context: Context) {
             val config = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
 
             val sampleRate = 44100
@@ -162,7 +169,7 @@ class AudioAnalysisEngine(private val context: Context) {
 
             audioRecord = record
             record.startRecording()
-            _statusText.value = "MediaProjection Playback Capture Active"
+            _statusText.value = "Internal Audio Capture (AudioPlaybackCapture) Active"
 
             captureJob = scope.launch(Dispatchers.IO) {
                 val buf = ShortArray(1024)
@@ -174,7 +181,8 @@ class AudioAnalysisEngine(private val context: Context) {
                 }
             }
         }.onFailure {
-            _statusText.value = "Playback Capture failed: ${it.message}"
+            _hasActiveProjection.value = false
+            _statusText.value = "Internal Capture failed: ${it.message}"
         }
     }
 
@@ -201,7 +209,7 @@ class AudioAnalysisEngine(private val context: Context) {
             )
             audioRecord = record
             record.startRecording()
-            _statusText.value = "Microphone Ambient Analysis Active"
+            _statusText.value = "Microphone AudioRecord FFT Active"
 
             captureJob = scope.launch(Dispatchers.IO) {
                 val buf = ShortArray(1024)
@@ -237,5 +245,6 @@ class AudioAnalysisEngine(private val context: Context) {
         stopExternalCapture()
         runCatching { mediaProjection?.stop() }
         mediaProjection = null
+        _hasActiveProjection.value = false
     }
 }

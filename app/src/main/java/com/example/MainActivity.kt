@@ -61,10 +61,10 @@ private data class NavTab(
 )
 
 private val APP_TABS = listOf(
-    NavTab(ROUTE_VISUALIZER, "Visualizer", Icons.Default.GraphicEq),
+    NavTab(ROUTE_CAR_DASHBOARD, "Auto", Icons.Default.DirectionsCar),
+    NavTab(ROUTE_VISUALIZER, "Styles", Icons.Default.GraphicEq),
     NavTab(ROUTE_EQUALIZER, "Equalizer", Icons.Default.Equalizer),
     NavTab(ROUTE_LYRICS, "Lyrics", Icons.Default.Lyrics),
-    NavTab(ROUTE_CAR_DASHBOARD, "Auto", Icons.Default.DirectionsCar),
     NavTab(ROUTE_SETTINGS, "Engine", Icons.Default.Tune)
 )
 
@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         startMonitorService()
 
-        val initialTab = intent?.getStringExtra(EXTRA_START_TAB) ?: ROUTE_VISUALIZER
+        val initialTab = intent?.getStringExtra(EXTRA_START_TAB) ?: ROUTE_CAR_DASHBOARD
 
         setContent {
             val config by viewModel.visualizerConfig.collectAsStateWithLifecycle()
@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AAVisualizerRoot(
     viewModel: MainViewModel,
-    startRoute: String = ROUTE_VISUALIZER
+    startRoute: String = ROUTE_CAR_DASHBOARD
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -127,11 +127,13 @@ fun AAVisualizerRoot(
     val frame by viewModel.analysisFrame.collectAsStateWithLifecycle()
     val config by viewModel.visualizerConfig.collectAsStateWithLifecycle()
     val playback by viewModel.currentPlayback.collectAsStateWithLifecycle()
+    val activeSessions by viewModel.activeMediaSessions.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val albumBitmap by viewModel.albumBitmap.collectAsStateWithLifecycle()
     val albumColors by viewModel.albumAccentColors.collectAsStateWithLifecycle()
     val activeSource by viewModel.activeInputSource.collectAsStateWithLifecycle()
     val engineStatus by viewModel.engineStatus.collectAsStateWithLifecycle()
+    val hasActiveProjection by viewModel.hasActiveProjection.collectAsStateWithLifecycle()
     val dspStatus by viewModel.dspStatus.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
@@ -143,10 +145,13 @@ fun AAVisualizerRoot(
     val autoEqSwitchEnabled by viewModel.autoEqSwitchEnabled.collectAsStateWithLifecycle()
     val autoLyricsEnabled by viewModel.autoLyricsEnabled.collectAsStateWithLifecycle()
     val notificationAccessGranted by viewModel.notificationAccessGranted.collectAsStateWithLifecycle()
+    val mediaVolumePercent by viewModel.mediaVolumePercent.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
+    val isCarFullscreen by viewModel.isCarFullscreen.collectAsStateWithLifecycle()
     val screensaverPreview by viewModel.isScreensaverPreview.collectAsStateWithLifecycle()
 
     val hideChrome = (isFullscreen && currentRoute == ROUTE_VISUALIZER) ||
+        (isCarFullscreen && currentRoute == ROUTE_CAR_DASHBOARD) ||
         (screensaverPreview && currentRoute == ROUTE_SETTINGS)
 
     fun navigateTab(route: String) {
@@ -202,6 +207,43 @@ fun AAVisualizerRoot(
                     startDestination = startRoute,
                     modifier = Modifier.weight(1f).fillMaxSize()
                 ) {
+                    composable(ROUTE_CAR_DASHBOARD) {
+                        CarDashboardScreen(
+                            frame = frame,
+                            config = config,
+                            playback = playback,
+                            activeSessions = activeSessions,
+                            activeProfile = activeProfile,
+                            currentDevice = currentDevice,
+                            activeSource = activeSource,
+                            hasActiveProjection = hasActiveProjection,
+                            notificationAccessGranted = notificationAccessGranted,
+                            mediaVolumePercent = mediaVolumePercent,
+                            lyricsState = lyricsState,
+                            albumBitmap = albumBitmap,
+                            albumColors = albumColors,
+                            isFullscreen = isCarFullscreen,
+                            onSetFullscreen = viewModel::setCarFullscreen,
+                            onTogglePlayPause = viewModel::togglePlayPause,
+                            onNextTrack = viewModel::nextTrack,
+                            onPrevTrack = viewModel::prevTrack,
+                            onSelectMediaApp = viewModel::selectMediaApp,
+                            onCycleEqProfile = viewModel::cycleNextProfile,
+                            onCycleVisualizer = viewModel::cycleVisualizer,
+                            onToggleFavorite = viewModel::toggleFavoriteStyle,
+                            onSetFavoritesOnly = viewModel::setFavoritesOnlyMode,
+                            onSetIntensity = viewModel::setVisualizerIntensity,
+                            onAdjustVolume = viewModel::adjustMediaVolume,
+                            onSelectInputSource = viewModel::switchInputSource,
+                            onPickLocalFile = viewModel::playLocalAudioUri,
+                            onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
+                            onUpdateConfig = viewModel::updateVisualizerConfig,
+                            onNavigateEqualizer = { navigateTab(ROUTE_EQUALIZER) },
+                            onNavigateVisualizerStyles = { navigateTab(ROUTE_VISUALIZER) },
+                            onNavigateLyrics = { navigateTab(ROUTE_LYRICS) },
+                            onNavigateSettings = { navigateTab(ROUTE_SETTINGS) }
+                        )
+                    }
                     composable(ROUTE_VISUALIZER) {
                         VisualizerScreen(
                             frame = frame,
@@ -217,9 +259,11 @@ fun AAVisualizerRoot(
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onNextTrack = viewModel::nextTrack,
                             onPrevTrack = viewModel::prevTrack,
-                            onPlayDemoTrack = viewModel::playDemoTrack,
                             onPickLocalFile = viewModel::playLocalAudioUri,
                             onSelectStyle = viewModel::selectVisualizerStyle,
+                            onToggleFavorite = viewModel::toggleFavoriteStyle,
+                            onSetFavoritesOnly = viewModel::setFavoritesOnlyMode,
+                            onCycleVisualizer = viewModel::cycleVisualizer,
                             onUpdateConfig = viewModel::updateVisualizerConfig
                         )
                     }
@@ -265,23 +309,6 @@ fun AAVisualizerRoot(
                             onAdjustOffset = viewModel::adjustLyricsOffset
                         )
                     }
-                    composable(ROUTE_CAR_DASHBOARD) {
-                        CarDashboardScreen(
-                            frame = frame,
-                            config = config,
-                            playback = playback,
-                            activeProfile = activeProfile,
-                            currentDevice = currentDevice,
-                            lyricsState = lyricsState,
-                            albumBitmap = albumBitmap,
-                            albumColors = albumColors,
-                            onTogglePlayPause = viewModel::togglePlayPause,
-                            onNextTrack = viewModel::nextTrack,
-                            onPrevTrack = viewModel::prevTrack,
-                            onCycleEqProfile = viewModel::cycleNextProfile,
-                            onUpdateConfig = viewModel::updateVisualizerConfig
-                        )
-                    }
                     composable(ROUTE_SETTINGS) {
                         SettingsAndToolsScreen(
                             activeSource = activeSource,
@@ -293,6 +320,7 @@ fun AAVisualizerRoot(
                             screensaverPreview = screensaverPreview,
                             onSetScreensaverPreview = viewModel::setScreensaverPreview,
                             onSelectInputSource = viewModel::switchInputSource,
+                            onPickLocalFile = viewModel::playLocalAudioUri,
                             onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
                             onUpdateConfig = viewModel::updateVisualizerConfig
                         )

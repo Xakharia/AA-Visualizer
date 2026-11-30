@@ -1,15 +1,23 @@
 package com.example.service
 
+import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.service.notification.StatusBarNotification
 import com.example.model.PlaybackMetadata
+import com.example.model.PlaybackStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +27,9 @@ object MediaSessionBridge {
     private val _externalPlayback = MutableStateFlow<PlaybackMetadata?>(null)
     val externalPlayback: StateFlow<PlaybackMetadata?> = _externalPlayback.asStateFlow()
 
+    private val _activeSessionsList = MutableStateFlow<List<PlaybackMetadata>>(emptyList())
+    val activeSessionsList: StateFlow<List<PlaybackMetadata>> = _activeSessionsList.asStateFlow()
+
     private val _externalSessionId = MutableStateFlow(0)
     val externalSessionId: StateFlow<Int> = _externalSessionId.asStateFlow()
 
@@ -26,6 +37,8 @@ object MediaSessionBridge {
     val notificationAccessGranted: StateFlow<Boolean> = _notificationAccessGranted.asStateFlow()
 
     private var activeController: MediaController? = null
+    private var allControllers: List<MediaController> = emptyList()
+    private val notificationFallbacks = LinkedHashMap<String, PlaybackMetadata>()
 
     fun refreshAccessStatus(context: Context): Boolean {
         val enabledListeners = Settings.Secure.getString(
@@ -38,48 +51,117 @@ object MediaSessionBridge {
         return granted
     }
 
-    fun updateFromController(context: Context, controller: MediaController?) {
-        activeController = controller
-        if (controller == null) {
-            _externalPlayback.value = null
-            return
-        }
-        val pkg = controller.packageName
-        val appLabel = runCatching {
-            val pm = context.packageManager
-            val info = pm.getApplicationInfo(pkg, 0)
-            pm.getApplicationLabel(info).toString()
-        }.getOrDefault(pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() })
+    fun updateFromControllers(
+        context: Context,
+        controllers: List<MediaController>,
+        preferredPackage: String? = activeController?.packageName
+    ) {
+        allControllers = controllers.filter { it.packageName != context.packageName }
+        val metadataList = allControllers.map { buildMetadataFromController(context, it) }
 
-        val meta = controller.metadata
-        val pb = controller.playbackState
-        val isPlaying = pb?.state == PlaybackState.STATE_PLAYING
-        val pos = computeLivePosition(pb)
-        val artBytes = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        val compressedArt = artBytes?.let { bmp ->
-            ByteArrayOutputStream().use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 75, out)
-                out.toByteArray()
+        val chosenController = allControllers.firstOrNull {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING
+        } ?: allControllers.firstOrNull { it.packageName == preferredPackage }
+            ?: allControllers.firstOrNull()
+
+        activeController = chosenController
+
+        val combinedList = (metadataList + notificationFallbacks.values.filter { fb ->
+            metadataList.none { it.packageName == fb.packageName }
+        })
+        _activeSessionsList.value = combinedList
+
+        _externalPlayback.value = if (chosenController != null) {
+            buildMetadataFromController(context, chosenController)
+        } else {
+            combinedList.firstOrNull { it.isPlaying } ?: combinedList.firstOrNull()
+        }
+    }
+
+    fun selectMediaApp(context: Context, packageName: String) {
+        val chosen = allControllers.firstOrNull { it.packageName == packageName }
+        if (chosen != null) {
+            activeController = chosen
+            _externalPlayback.value = buildMetadataFromController(context, chosen)
+        } else {
+            notificationFallbacks[packageName]?.let { _externalPlayback.value = it }
+        }
+    }
+
+    fun updateFromNotification(context: Context, sbn: StatusBarNotification) {
+        if (sbn.packageName == context.packageName) return
+        val notif = sbn.notification ?: return
+        val extras = notif.extras ?: return
+
+        val mediaToken: MediaSession.Token? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            extras.getParcelable(Notification.EXTRA_MEDIA_SESSION)
+        }
+
+        if (mediaToken != null) {
+            runCatching {
+                val controller = MediaController(context, mediaToken)
+                val merged = (allControllers.filter { it.packageName != controller.packageName } + controller)
+                updateFromControllers(context, merged, controller.packageName)
+                return
             }
         }
 
-        _externalPlayback.value = PlaybackMetadata(
-            packageName = pkg,
-            appLabel = appLabel,
-            title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "Unknown Track",
-            artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-                ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-                ?: appLabel,
-            album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "",
-            durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L,
-            positionMs = pos,
-            isPlaying = isPlaying,
-            audioSessionId = _externalSessionId.value,
-            artworkUri = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
-            artworkBytes = compressedArt,
+        val isMediaStyle = notif.category == Notification.CATEGORY_TRANSPORT ||
+            extras.containsKey(Notification.EXTRA_MEDIA_SESSION) ||
+            extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true
+        if (!isMediaStyle) return
+
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val artist = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val album = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        if (title.isEmpty() && artist.isEmpty()) return
+
+        val largeBmp: Bitmap? = runCatching {
+            val icon = notif.getLargeIcon()
+            (icon?.loadDrawable(context) as? BitmapDrawable)?.bitmap
+        }.getOrNull() ?: runCatching {
+            @Suppress("DEPRECATION")
+            extras.getParcelable<Bitmap>(Notification.EXTRA_LARGE_ICON)
+        }.getOrNull()
+
+        val artBytes = largeBmp?.let { encodeHighResBitmap(it) }
+        val meta = PlaybackMetadata(
+            packageName = sbn.packageName,
+            appLabel = resolveAppLabel(context, sbn.packageName),
+            title = title.ifEmpty { "Unknown Track" },
+            artist = artist,
+            album = album,
+            isPlaying = true,
+            status = PlaybackStatus.PLAYING,
+            artworkBytes = artBytes,
             updatedAtMs = System.currentTimeMillis()
         )
+        notificationFallbacks[sbn.packageName] = meta
+        if (activeController == null) {
+            _externalPlayback.value = meta
+        }
+        _activeSessionsList.value = (allControllers.map { buildMetadataFromController(context, it) } +
+            notificationFallbacks.values.filter { fb -> allControllers.none { it.packageName == fb.packageName } })
+    }
+
+    fun removeNotification(context: Context, sbn: StatusBarNotification) {
+        notificationFallbacks.remove(sbn.packageName)
+        pollActiveSessions(context)
+    }
+
+    fun refreshLivePosition() {
+        val controller = activeController ?: return
+        val pb = controller.playbackState ?: return
+        val current = _externalPlayback.value ?: return
+        if (pb.state == PlaybackState.STATE_PLAYING) {
+            _externalPlayback.value = current.copy(
+                positionMs = computeLivePosition(pb),
+                updatedAtMs = System.currentTimeMillis()
+            )
+        }
     }
 
     fun updateAudioSessionId(sessionId: Int) {
@@ -113,12 +195,91 @@ object MediaSessionBridge {
         runCatching {
             val mgr = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val comp = ComponentName(context, MediaNotificationListenerService::class.java)
-            val list = mgr.getActiveSessions(comp)
-            val chosen = list.firstOrNull {
-                it.packageName != context.packageName &&
-                    it.playbackState?.state == PlaybackState.STATE_PLAYING
-            } ?: list.firstOrNull { it.packageName != context.packageName }
-            updateFromController(context, chosen)
+            updateFromControllers(context, mgr.getActiveSessions(comp))
+        }
+    }
+
+    private fun buildMetadataFromController(context: Context, controller: MediaController): PlaybackMetadata {
+        val pkg = controller.packageName
+        val appLabel = resolveAppLabel(context, pkg)
+        val meta = controller.metadata
+        val pb = controller.playbackState
+
+        val status = when (pb?.state) {
+            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_FAST_FORWARDING,
+            PlaybackState.STATE_REWINDING -> PlaybackStatus.PLAYING
+            PlaybackState.STATE_PAUSED,
+            PlaybackState.STATE_BUFFERING -> PlaybackStatus.PAUSED
+            PlaybackState.STATE_STOPPED,
+            PlaybackState.STATE_NONE -> PlaybackStatus.STOPPED
+            else -> PlaybackStatus.IDLE
+        }
+        val isPlaying = status == PlaybackStatus.PLAYING
+        val pos = computeLivePosition(pb)
+
+        val artUriStr = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_ART_URI)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+
+        val highResBmp = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            ?: artUriStr?.let { loadHighResUriBitmap(context, it) }
+
+        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: notificationFallbacks[pkg]?.title
+            ?: "No Track Metadata"
+
+        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: notificationFallbacks[pkg]?.artist
+            ?: ""
+
+        val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+            ?: notificationFallbacks[pkg]?.album
+            ?: ""
+
+        return PlaybackMetadata(
+            packageName = pkg,
+            appLabel = appLabel,
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L,
+            positionMs = pos,
+            isPlaying = isPlaying,
+            status = status,
+            audioSessionId = _externalSessionId.value,
+            artworkUri = artUriStr,
+            artworkBytes = highResBmp?.let { encodeHighResBitmap(it) } ?: notificationFallbacks[pkg]?.artworkBytes,
+            updatedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun resolveAppLabel(context: Context, pkg: String): String {
+        return runCatching {
+            val pm = context.packageManager
+            val info = pm.getApplicationInfo(pkg, 0)
+            pm.getApplicationLabel(info).toString()
+        }.getOrDefault(pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() })
+    }
+
+    private fun loadHighResUriBitmap(context: Context, uriStr: String): Bitmap? {
+        return runCatching {
+            val uri = Uri.parse(uriStr)
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull()
+    }
+
+    private fun encodeHighResBitmap(bmp: Bitmap): ByteArray {
+        return ByteArrayOutputStream().use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
         }
     }
 

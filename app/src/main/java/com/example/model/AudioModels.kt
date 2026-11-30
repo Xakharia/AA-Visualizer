@@ -36,10 +36,10 @@ data class EqProfile(
     val isBuiltIn: Boolean = false,
     val sortOrder: Int = 0,
     val bandsDb: List<Float> = List(10) { 0f },
-    val bassBoost: Int = 0, // 0..1000
-    val trebleBoostDb: Float = 0f, // -12..+12
-    val masterGainDb: Float = 0f, // -12..+12
-    val balance: Float = 0f, // -1f (Left) .. +1f (Right)
+    val bassBoost: Int = 0,
+    val trebleBoostDb: Float = 0f,
+    val masterGainDb: Float = 0f,
+    val balance: Float = 0f,
     val agcEnabled: Boolean = false,
     val smartBassEnabled: Boolean = false,
     val limiterEnabled: Boolean = true
@@ -54,22 +54,30 @@ enum class OutputDeviceType(val label: String, val shortLabel: String) {
 }
 
 enum class AudioInputSource(val label: String, val description: String) {
-    BUILTIN_GROOVE("Built-in Synth / Local File", "Zero-permission PCM synth or local audio file with full 10-band DSP"),
-    EXTERNAL_SESSION("External Player Session", "Hooks players that broadcast AudioEffect session IDs (e.g., Poweramp)"),
-    PLAYBACK_CAPTURE("System Playback Capture", "Android 10+ MediaProjection capture for permitted audio apps"),
-    MICROPHONE("Microphone Input", "Universal ambient capture fallback via AudioRecord")
+    PLAYBACK_CAPTURE("Internal Audio Capture", "Android 10+ AudioPlaybackCapture via MediaProjection & AudioRecord FFT"),
+    MICROPHONE("Microphone Input", "Universal ambient audio capture via AudioRecord FFT"),
+    EXTERNAL_SESSION("External Player Session", "Hooks players broadcasting AudioEffect session IDs (e.g., Poweramp)"),
+    LOCAL_FILE("Local Audio File", "Play & visualize an audio file from device storage with full 10-band DSP")
+}
+
+enum class PlaybackStatus(val label: String) {
+    PLAYING("Playing"),
+    PAUSED("Paused"),
+    STOPPED("Stopped"),
+    IDLE("Idle")
 }
 
 @Immutable
 data class PlaybackMetadata(
-    val packageName: String = "com.example.synth",
-    val appLabel: String = "AA Synth Engine",
-    val title: String = "Midnight Highway",
-    val artist: String = "AA Studio Ensemble",
-    val album: String = "Automotive Waves",
-    val durationMs: Long = 225_000L,
+    val packageName: String = "",
+    val appLabel: String = "No Media App",
+    val title: String = "No Track Playing",
+    val artist: String = "",
+    val album: String = "",
+    val durationMs: Long = 0L,
     val positionMs: Long = 0L,
     val isPlaying: Boolean = false,
+    val status: PlaybackStatus = PlaybackStatus.IDLE,
     val audioSessionId: Int = 0,
     val artworkUri: String? = null,
     val artworkBytes: ByteArray? = null,
