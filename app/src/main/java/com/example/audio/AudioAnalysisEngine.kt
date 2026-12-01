@@ -34,10 +34,10 @@ class AudioAnalysisEngine(private val context: Context) {
     private val _analysisFrame = MutableStateFlow(AudioAnalysisFrame())
     val analysisFrame: StateFlow<AudioAnalysisFrame> = _analysisFrame.asStateFlow()
 
-    private val _activeSource = MutableStateFlow(AudioInputSource.PLAYBACK_CAPTURE)
+    private val _activeSource = MutableStateFlow(AudioInputSource.EXTERNAL_SESSION)
     val activeSource: StateFlow<AudioInputSource> = _activeSource.asStateFlow()
 
-    private val _statusText = MutableStateFlow("Tap Authorize to capture internal audio")
+    private val _statusText = MutableStateFlow("Ready for External Player Session")
     val statusText: StateFlow<String> = _statusText.asStateFlow()
 
     private val _hasActiveProjection = MutableStateFlow(false)

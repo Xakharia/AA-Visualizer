@@ -1,37 +1,65 @@
 package com.example
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -66,6 +94,7 @@ private val APP_TABS = listOf(
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private var resumeTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,7 +111,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 AAVisualizerRoot(
                     viewModel = viewModel,
-                    startRoute = initialTab
+                    startRoute = initialTab,
+                    resumeTick = resumeTick
                 )
             }
         }
@@ -91,6 +121,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshSystemStatus()
+        viewModel.reattachActiveAudioSource()
+        resumeTick++
     }
 
     private fun startMonitorService() {
@@ -114,8 +146,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AAVisualizerRoot(
     viewModel: MainViewModel,
-    startRoute: String = ROUTE_CAR_DASHBOARD
+    startRoute: String = ROUTE_CAR_DASHBOARD,
+    resumeTick: Int = 0
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: startRoute
@@ -131,10 +165,87 @@ fun AAVisualizerRoot(
     val currentDevice by viewModel.currentDevice.collectAsStateWithLifecycle()
     val autoLyricsEnabled by viewModel.autoLyricsEnabled.collectAsStateWithLifecycle()
     val notificationAccessGranted by viewModel.notificationAccessGranted.collectAsStateWithLifecycle()
+    val firstRunPermissionsPrompted by viewModel.firstRunPermissionsPrompted.collectAsStateWithLifecycle()
     val mediaVolumePercent by viewModel.mediaVolumePercent.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
     val isCarFullscreen by viewModel.isCarFullscreen.collectAsStateWithLifecycle()
     val screensaverPreview by viewModel.isScreensaverPreview.collectAsStateWithLifecycle()
+
+    var permCheckNonce by androidx.compose.runtime.remember { mutableIntStateOf(0) }
+    val checkTrigger = resumeTick + permCheckNonce
+    val recordAudioGranted = androidx.compose.runtime.remember(checkTrigger) {
+        hasPermission(context, Manifest.permission.RECORD_AUDIO)
+    }
+    val postNotificationsGranted = androidx.compose.runtime.remember(checkTrigger) {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val bluetoothConnectGranted = androidx.compose.runtime.remember(checkTrigger) {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            hasPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
+    }
+
+    val openNotificationListenerSettings = {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        Unit
+    }
+
+    val runtimePermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = {
+            permCheckNonce++
+            viewModel.refreshSystemStatus()
+            viewModel.reattachActiveAudioSource()
+            if (!notificationAccessGranted) {
+                openNotificationListenerSettings()
+            } else {
+                viewModel.markFirstRunPermissionsPrompted()
+            }
+        }
+    )
+
+    val missingRuntimePermissions = buildList {
+        if (!recordAudioGranted) add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !postNotificationsGranted) {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !bluetoothConnectGranted) {
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+    }
+
+    val allPermissionsGranted = recordAudioGranted &&
+        postNotificationsGranted &&
+        bluetoothConnectGranted &&
+        notificationAccessGranted
+
+    LaunchedEffect(firstRunPermissionsPrompted, allPermissionsGranted) {
+        if (firstRunPermissionsPrompted == false && allPermissionsGranted) {
+            viewModel.markFirstRunPermissionsPrompted()
+        }
+    }
+
+    if (firstRunPermissionsPrompted == false && !allPermissionsGranted) {
+        FirstRunPermissionsDialog(
+            recordAudioGranted = recordAudioGranted,
+            postNotificationsGranted = postNotificationsGranted,
+            bluetoothConnectGranted = bluetoothConnectGranted,
+            notificationAccessGranted = notificationAccessGranted,
+            onAllowAll = {
+                if (missingRuntimePermissions.isNotEmpty()) {
+                    runtimePermissionsLauncher.launch(missingRuntimePermissions.toTypedArray())
+                } else if (!notificationAccessGranted) {
+                    openNotificationListenerSettings()
+                } else {
+                    viewModel.markFirstRunPermissionsPrompted()
+                }
+            },
+            onOpenMediaAccess = openNotificationListenerSettings,
+            onDismiss = { viewModel.markFirstRunPermissionsPrompted() }
+        )
+    }
 
     val hideChrome = (isFullscreen && currentRoute == ROUTE_VISUALIZER) ||
         (isCarFullscreen && currentRoute == ROUTE_CAR_DASHBOARD) ||
@@ -276,4 +387,145 @@ fun AAVisualizerRoot(
             }
         }
     }
+}
+
+@Composable
+private fun FirstRunPermissionsDialog(
+    recordAudioGranted: Boolean,
+    postNotificationsGranted: Boolean,
+    bluetoothConnectGranted: Boolean,
+    notificationAccessGranted: Boolean,
+    onAllowAll: () -> Unit,
+    onOpenMediaAccess: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("first_run_permissions_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Default.NotificationsActive,
+                contentDescription = "Permissions setup",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text("Enable Notification & Media Access")
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Allow Notification and Media Access so AA Visualizer can read External Player Sessions and mirror track info to Android Auto.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                PermissionStatusRow(
+                    title = "Audio & Visualizer Session",
+                    granted = recordAudioGranted
+                )
+                PermissionStatusRow(
+                    title = "Notifications",
+                    granted = postNotificationsGranted
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PermissionStatusRow(
+                        title = "Bluetooth Audio Devices",
+                        granted = bluetoothConnectGranted
+                    )
+                }
+                PermissionStatusRow(
+                    title = "Notification & Media Access",
+                    granted = notificationAccessGranted
+                )
+                if (!notificationAccessGranted) {
+                    OutlinedButton(
+                        onClick = onOpenMediaAccess,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_notification_access_button")
+                    ) {
+                        Text("Open Media & Notification Access")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onAllowAll,
+                modifier = Modifier.testTag("grant_first_run_permissions_button")
+            ) {
+                Text("Grant All")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("dismiss_first_run_permissions_button")
+            ) {
+                Text("Later")
+            }
+        }
+    )
+}
+
+@Composable
+private fun PermissionStatusRow(
+    title: String,
+    granted: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (granted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            if (granted) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Granted",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Granted",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            } else {
+                Text(
+                    text = "Required",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+private fun hasPermission(context: Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }

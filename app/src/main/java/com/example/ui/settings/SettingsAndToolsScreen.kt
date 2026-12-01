@@ -160,7 +160,7 @@ fun SettingsAndToolsScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Audio Analysis Input Source", style = MaterialTheme.typography.titleMedium)
+                Text("Input", style = MaterialTheme.typography.titleMedium)
                 Text(
                     engineStatus,
                     style = MaterialTheme.typography.labelSmall,

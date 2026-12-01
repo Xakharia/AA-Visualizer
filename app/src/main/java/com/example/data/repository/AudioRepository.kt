@@ -21,9 +21,11 @@ class AudioRepository(
     val visualizerConfig: Flow<VisualizerConfig> = prefs.visualizerConfig
     val audioInputSource: Flow<AudioInputSource> = prefs.audioInputSource
     val autoLyricsEnabled: Flow<Boolean> = prefs.autoLyricsEnabled
+    val firstRunPermissionsPrompted: Flow<Boolean> = prefs.firstRunPermissionsPrompted
 
     suspend fun setAudioInputSource(source: AudioInputSource) = prefs.setAudioInputSource(source)
     suspend fun setAutoLyrics(enabled: Boolean) = prefs.setAutoLyrics(enabled)
+    suspend fun markFirstRunPermissionsPrompted() = prefs.markFirstRunPermissionsPrompted()
     suspend fun updateVisualizerConfig(transform: (VisualizerConfig) -> VisualizerConfig) =
         prefs.updateVisualizerConfig(transform)
 

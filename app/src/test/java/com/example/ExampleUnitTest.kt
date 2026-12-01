@@ -54,8 +54,8 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun defaultInputSourceIsInternalAudioCaptureAndNoSampleSourceExists() {
-        assertEquals(AudioInputSource.PLAYBACK_CAPTURE, AudioInputSource.entries.first())
+    fun defaultInputSourceIsExternalPlayerSessionAndNoSampleSourceExists() {
+        assertEquals(AudioInputSource.EXTERNAL_SESSION, AudioInputSource.entries.first())
         assertTrue(AudioInputSource.entries.none { it.name.contains("BUILTIN") })
     }
 

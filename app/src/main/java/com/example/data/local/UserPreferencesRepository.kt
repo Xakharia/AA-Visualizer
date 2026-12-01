@@ -48,6 +48,7 @@ class UserPreferencesRepository(private val context: Context) {
         val FAVORITES_ONLY = booleanPreferencesKey("favorites_only")
         val AUDIO_INPUT_SOURCE = stringPreferencesKey("audio_input_source")
         val AUTO_LYRICS_FETCH = booleanPreferencesKey("auto_lyrics_fetch")
+        val FIRST_RUN_PERMISSIONS_PROMPTED = booleanPreferencesKey("first_run_permissions_prompted")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -57,10 +58,13 @@ class UserPreferencesRepository(private val context: Context) {
     val audioInputSource: Flow<AudioInputSource> = context.dataStore.data.map { prefs ->
         prefs[Keys.AUDIO_INPUT_SOURCE]?.let {
             runCatching { AudioInputSource.valueOf(it) }.getOrNull()
-        } ?: AudioInputSource.PLAYBACK_CAPTURE
+        } ?: AudioInputSource.EXTERNAL_SESSION
     }
 
     val autoLyricsEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_LYRICS_FETCH] ?: true }
+
+    val firstRunPermissionsPrompted: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.FIRST_RUN_PERMISSIONS_PROMPTED] ?: false }
 
     private fun buildConfig(prefs: Preferences): VisualizerConfig {
         val favSet = prefs[Keys.FAVORITE_STYLES]?.mapNotNull { it.toIntOrNull() }?.toSet() ?: emptySet()
@@ -132,5 +136,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoLyrics(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_LYRICS_FETCH] = enabled }
+    }
+
+    suspend fun markFirstRunPermissionsPrompted() {
+        context.dataStore.edit { it[Keys.FIRST_RUN_PERMISSIONS_PROMPTED] = true }
     }
 }

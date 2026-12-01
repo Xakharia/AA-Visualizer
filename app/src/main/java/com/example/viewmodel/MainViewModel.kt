@@ -51,6 +51,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val autoLyricsEnabled: StateFlow<Boolean> = repo.autoLyricsEnabled.stateIn(
         viewModelScope, SharingStarted.Eagerly, true
     )
+    val firstRunPermissionsPrompted: StateFlow<Boolean?> = repo.firstRunPermissionsPrompted
+        .map<Boolean, Boolean?> { it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val albumBitmap: StateFlow<Bitmap?> = currentPlayback.map { meta ->
         meta.artworkBytes?.let { bytes ->
@@ -116,6 +119,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.setAudioInputSource(AudioInputSource.LOCAL_FILE)
             container.analysisEngine.switchSource(AudioInputSource.LOCAL_FILE)
             container.builtinPlayer.playLocalFile(uri)
+        }
+    }
+
+    fun markFirstRunPermissionsPrompted() {
+        viewModelScope.launch {
+            repo.markFirstRunPermissionsPrompted()
+        }
+    }
+
+    fun reattachActiveAudioSource() {
+        val src = activeInputSource.value
+        if (src != AudioInputSource.LOCAL_FILE) {
+            val extSession = MediaSessionBridge.externalSessionId.value
+            container.analysisEngine.switchSource(src, externalSessionId = extSession)
         }
     }
 

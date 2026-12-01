@@ -11,9 +11,9 @@ enum class OutputDeviceType(val label: String, val shortLabel: String) {
 }
 
 enum class AudioInputSource(val label: String, val description: String) {
+    EXTERNAL_SESSION("External Player Session", "Hooks players broadcasting AudioEffect session IDs (e.g., Poweramp)"),
     PLAYBACK_CAPTURE("Internal Audio Capture", "Android 10+ AudioPlaybackCapture via MediaProjection & AudioRecord FFT"),
     MICROPHONE("Microphone Input", "Universal ambient audio capture via AudioRecord FFT"),
-    EXTERNAL_SESSION("External Player Session", "Hooks players broadcasting AudioEffect session IDs (e.g., Poweramp)"),
     LOCAL_FILE("Local Audio File", "Play & visualize an audio file from device storage")
 }
 

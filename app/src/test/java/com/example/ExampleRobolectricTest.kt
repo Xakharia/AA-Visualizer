@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,9 +34,26 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `auto main screen gestures intensity fade fps settings and navigation work cleanly`() {
+    fun `first run permissions dialog and auto dashboard navigation work cleanly`() {
         composeRule.mainClock.autoAdvance = false
-        composeRule.mainClock.advanceTimeBy(250)
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(50)
+            composeRule.onAllNodesWithTag("first_run_permissions_dialog")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // First run asks for Notification, Audio/Visualizer, and Media Access permissions
+        composeRule.onNodeWithTag("first_run_permissions_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("grant_first_run_permissions_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_notification_access_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("dismiss_first_run_permissions_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(50)
+            composeRule.onAllNodesWithTag("first_run_permissions_dialog")
+                .fetchSemanticsNodes().isEmpty()
+        }
 
         // Launches directly onto Fullscreen Auto Visualizer with required controls
         composeRule.onNodeWithTag("play_pause_button").assertIsDisplayed()
@@ -86,6 +104,9 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("nav_settings").performClick()
         composeRule.mainClock.advanceTimeBy(250)
+        composeRule.onNodeWithText("Input").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio Analysis Input Source").assertDoesNotExist()
+        composeRule.onNodeWithTag("input_source_EXTERNAL_SESSION").assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_15").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_25").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_30").performScrollTo().assertIsDisplayed()
