@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">AA Visualizer</string>
-    <string name="wallpaper_description">Real-time audio-reactive visualizer live wallpaper</string>
     <string name="dream_description">AA Visualizer OLED charging screensaver</string>
     <string name="notification_channel_name">Audio Engine Monitor</string>
     <string name="notification_channel_desc">Keeps audio analysis, visualizer, and Android Auto companion synchronized</string>

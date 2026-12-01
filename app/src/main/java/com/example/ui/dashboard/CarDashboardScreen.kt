@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -83,6 +84,7 @@ fun CarDashboardScreen(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
+    onSeekTo: (Long) -> Unit,
     onCycleVisualizer: (Int) -> Unit,
     onCycleColorScheme: () -> VisualizerColorScheme,
     onToggleFavorite: (Int) -> Unit,
@@ -97,9 +99,11 @@ fun CarDashboardScreen(
     var phase by remember { mutableFloatStateOf(0f) }
     var renderedFrame by remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
-    val peaks = remember { FloatArray(64) }
+    val peaks = remember { FloatArray(68) }
 
     var showHud by remember { mutableStateOf(true) }
+    var showTopBar by remember { mutableStateOf(true) }
+    var topBarInteractionTick by remember { mutableIntStateOf(0) }
 
     var volumeBannerPercent by remember { mutableStateOf<Int?>(null) }
     var styleBannerTitle by remember { mutableStateOf<String?>(null) }
@@ -122,6 +126,16 @@ fun CarDashboardScreen(
                     renderedFrame = latestFrame
                 }
             }
+        }
+    }
+
+    LaunchedEffect(topBarInteractionTick, showHud) {
+        if (showHud) {
+            showTopBar = true
+            delay(3000)
+            showTopBar = false
+        } else {
+            showTopBar = false
         }
     }
 
@@ -209,16 +223,25 @@ fun CarDashboardScreen(
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = showHud,
+                            visible = showHud && showTopBar,
                             enter = fadeIn() + expandVertically(),
                             exit = fadeOut() + shrinkVertically()
                         ) {
                             CarAutoTopBar(
                                 config = config,
                                 isFullscreen = isFullscreen,
-                                onToggleFavorite = onToggleFavorite,
-                                onSetFavoritesOnly = onSetFavoritesOnly,
-                                onToggleFullscreen = { onSetFullscreen(!isFullscreen) },
+                                onToggleFavorite = { idx ->
+                                    topBarInteractionTick++
+                                    onToggleFavorite(idx)
+                                },
+                                onSetFavoritesOnly = { enabled ->
+                                    topBarInteractionTick++
+                                    onSetFavoritesOnly(enabled)
+                                },
+                                onToggleFullscreen = {
+                                    topBarInteractionTick++
+                                    onSetFullscreen(!isFullscreen)
+                                },
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }
@@ -268,7 +291,12 @@ fun CarDashboardScreen(
                                 }
                                 .pointerInput(Unit) {
                                     detectTapGestures(
-                                        onTap = { showHud = !showHud },
+                                        onTap = {
+                                            showHud = !showHud
+                                            if (showHud) {
+                                                topBarInteractionTick++
+                                            }
+                                        },
                                         onDoubleTap = {
                                             val nextPalette = onCycleColorScheme()
                                             paletteBannerLabel = nextPalette.label
@@ -375,6 +403,7 @@ fun CarDashboardScreen(
                                 onPrevTrack = onPrevTrack,
                                 onTogglePlayPause = onTogglePlayPause,
                                 onNextTrack = onNextTrack,
+                                onSeekTo = onSeekTo,
                                 onNavigateVisualizerStyles = onNavigateVisualizerStyles,
                                 onNavigateLyrics = onNavigateLyrics,
                                 onNavigateSettings = onNavigateSettings,

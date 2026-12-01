@@ -59,6 +59,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("play_pause_button").assertIsDisplayed()
         composeRule.onNodeWithTag("auto_favorite_toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("auto_favorites_only_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("car_fullscreen_toggle").assertIsDisplayed()
         composeRule.onNodeWithText("\uD83C\uDF1F").assertIsDisplayed()
 
         // Removed boxes/buttons/labels and main-menu intensity control must not be present
@@ -76,6 +77,23 @@ class ExampleRobolectricTest {
         composeRule.mainClock.advanceTimeBy(150)
         composeRule.onNodeWithText("Palette: Neon Violet").assertIsDisplayed()
 
+        // Favorite icon, favorites lock, and fullscreen icon become invisible after 3 seconds
+        composeRule.mainClock.advanceTimeBy(3500)
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(100)
+            composeRule.onAllNodesWithTag("auto_favorite_toggle").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("auto_favorite_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("auto_favorites_only_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("car_fullscreen_toggle").assertDoesNotExist()
+
+        // Tap visualizer twice (hide HUD, then re-show HUD + top bar) to reveal fullscreen toggle
+        composeRule.onNodeWithTag("visualizer_touch_surface").performClick()
+        composeRule.mainClock.advanceTimeBy(350)
+        composeRule.onNodeWithTag("visualizer_touch_surface").performClick()
+        composeRule.mainClock.advanceTimeBy(350)
+        composeRule.onNodeWithTag("car_fullscreen_toggle").assertIsDisplayed()
+
         // Toggle out of fullscreen to verify Android Auto presets & 4-tab navigation bar (no EQ tab)
         composeRule.onNodeWithTag("car_fullscreen_toggle").performClick()
         composeRule.mainClock.advanceTimeBy(250)
@@ -85,6 +103,7 @@ class ExampleRobolectricTest {
         // Navigate across Styles/Favorites, Lyrics, Engine & FPS settings
         composeRule.onNodeWithTag("nav_visualizer").performClick()
         composeRule.mainClock.advanceTimeBy(250)
+        composeRule.onNodeWithText("27 Visualizer Engines").assertIsDisplayed()
         composeRule.onNodeWithTag("favorites_only_chip")
             .performScrollTo()
             .assertIsDisplayed()
@@ -98,9 +117,11 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("nav_settings").performClick()
         composeRule.mainClock.advanceTimeBy(250)
-        composeRule.onNodeWithText("Input").assertIsDisplayed()
+        // Wallpaper & Media Detection Permissions box are removed from Engine menu
+        composeRule.onNodeWithTag("media_detection_permissions_card").assertDoesNotExist()
+        composeRule.onNodeWithText("Live Wallpaper").assertDoesNotExist()
         composeRule.onNodeWithText("Audio Analysis Input Source").assertDoesNotExist()
-        composeRule.onNodeWithTag("input_source_EXTERNAL_SESSION").assertIsDisplayed()
+
         composeRule.onNodeWithTag("fps_option_15").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_25").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_30").performScrollTo().assertIsDisplayed()
@@ -112,7 +133,12 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("preview_screensaver_button")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("media_detection_permissions_card")
+
+        // Input card is moved to the bottom of the Engine page
+        composeRule.onNodeWithTag("input_section_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("input_source_EXTERNAL_SESSION")
             .performScrollTo()
             .assertIsDisplayed()
     }

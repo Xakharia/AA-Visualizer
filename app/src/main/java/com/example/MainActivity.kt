@@ -320,6 +320,7 @@ fun AAVisualizerRoot(
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onNextTrack = viewModel::nextTrack,
                             onPrevTrack = viewModel::prevTrack,
+                            onSeekTo = viewModel::seekTo,
                             onCycleVisualizer = viewModel::cycleVisualizer,
                             onCycleColorScheme = viewModel::cycleColorScheme,
                             onToggleFavorite = viewModel::toggleFavoriteStyle,
@@ -346,6 +347,7 @@ fun AAVisualizerRoot(
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onNextTrack = viewModel::nextTrack,
                             onPrevTrack = viewModel::prevTrack,
+                            onSeekTo = viewModel::seekTo,
                             onPickLocalFile = viewModel::playLocalAudioUri,
                             onSelectStyle = viewModel::selectVisualizerStyle,
                             onToggleFavorite = viewModel::toggleFavoriteStyle,
@@ -369,7 +371,6 @@ fun AAVisualizerRoot(
                         SettingsAndToolsScreen(
                             activeSource = activeSource,
                             engineStatus = engineStatus,
-                            notificationAccessGranted = notificationAccessGranted,
                             config = config,
                             frame = frame,
                             playback = playback,

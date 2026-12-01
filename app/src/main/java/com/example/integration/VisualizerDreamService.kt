@@ -95,7 +95,7 @@ private fun DreamVisualizerContent(app: AAVisualizerApp) {
     var phase by remember { mutableFloatStateOf(0f) }
     var renderedFrame by remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
-    val peaks = remember { FloatArray(64) }
+    val peaks = remember { FloatArray(68) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(config.animationSpeed, config.targetFps) {

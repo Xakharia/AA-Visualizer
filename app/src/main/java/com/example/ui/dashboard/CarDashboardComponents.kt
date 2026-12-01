@@ -1,16 +1,23 @@
 package com.example.ui.dashboard
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -30,19 +37,31 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +70,7 @@ import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 @Composable
@@ -147,6 +167,7 @@ internal fun CarAutoBottomDeck(
     onPrevTrack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
+    onSeekTo: (Long) -> Unit,
     onNavigateVisualizerStyles: () -> Unit,
     onNavigateLyrics: () -> Unit,
     onNavigateSettings: () -> Unit,
@@ -221,16 +242,11 @@ internal fun CarAutoBottomDeck(
                 }
 
                 if (playback.durationMs > 0L) {
-                    val frac = (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(formatMs(playback.positionMs), fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = Color.White.copy(alpha = 0.75f))
-                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape))
-                        Text(formatMs(playback.durationMs), fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = Color.White.copy(alpha = 0.75f))
-                    }
+                    ExpandableSeekProgressBar(
+                        positionMs = playback.positionMs,
+                        durationMs = playback.durationMs,
+                        onSeekTo = onSeekTo
+                    )
                 }
 
                 Row(
@@ -244,7 +260,7 @@ internal fun CarAutoBottomDeck(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onNavigateVisualizerStyles, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_visualizer")) {
-                            Icon(Icons.Default.GraphicEq, contentDescription = "24 Visualizers & Favorites", tint = Color.White)
+                            Icon(Icons.Default.GraphicEq, contentDescription = "Visualizers & Favorites", tint = Color.White)
                         }
                         IconButton(onClick = onNavigateLyrics, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_lyrics")) {
                             Icon(Icons.Default.Lyrics, contentDescription = "Synced Lyrics", tint = Color.White)
@@ -297,12 +313,17 @@ private fun CarTransportRow(
         }
         IconButton(
             onClick = onPlayPause,
-            modifier = Modifier.size(54.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).testTag("play_pause_button")
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(Color.Black)
+                .border(1.5.dp, Color(0xFF2196F3), CircleShape)
+                .testTag("play_pause_button")
         ) {
             Icon(
                 if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = Color.White,
                 modifier = Modifier.size(28.dp)
             )
         }
@@ -311,6 +332,162 @@ private fun CarTransportRow(
             modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).testTag("next_track_button")
         ) {
             Icon(Icons.Default.SkipNext, contentDescription = "Next track", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+fun ExpandableSeekProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    textColor: Color = Color.White
+) {
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val baseFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+
+    var isExpanded by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(baseFraction) }
+
+    LaunchedEffect(interactionTick, isDragging) {
+        if (interactionTick > 0 && !isDragging) {
+            isExpanded = true
+            delay(5000)
+            isExpanded = false
+        }
+    }
+
+    val displayedFraction = if (isDragging) dragFraction else baseFraction
+    val displayedPosMs = (displayedFraction * safeDuration).toLong()
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (isExpanded) 12.dp else 4.dp,
+        label = "seekTrackHeight"
+    )
+    val thumbSize by animateDpAsState(
+        targetValue = if (isExpanded) 20.dp else 0.dp,
+        label = "seekThumbSize"
+    )
+    val pillPaddingV by animateDpAsState(
+        targetValue = if (isExpanded) 8.dp else 2.dp,
+        label = "seekPillPadding"
+    )
+
+    val accentBlue = Color(0xFF2196F3)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp)),
+        shape = RoundedCornerShape(14.dp),
+        color = if (isExpanded) accentBlue.copy(alpha = 0.14f) else Color.Transparent,
+        border = if (isExpanded) BorderStroke(1.dp, accentBlue.copy(alpha = 0.45f)) else null
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (isExpanded) 10.dp else 0.dp, vertical = pillPaddingV),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = formatMs(displayedPosMs),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = if (isExpanded) 13.sp else 11.sp,
+                color = if (isExpanded) accentBlue else textColor.copy(alpha = 0.78f),
+                modifier = Modifier.testTag("playback_progress_position")
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("playback_progress_bar")
+                    .semantics(mergeDescendants = true) {
+                        progressBarRangeInfo = ProgressBarRangeInfo(displayedFraction, 0f..1f)
+                        setProgress { target ->
+                            val clamped = target.coerceIn(0f, 1f)
+                            dragFraction = clamped
+                            isExpanded = true
+                            interactionTick++
+                            onSeekTo((clamped * safeDuration).toLong())
+                            true
+                        }
+                        onClick {
+                            isExpanded = true
+                            interactionTick++
+                            true
+                        }
+                    }
+                    .pointerInput(safeDuration) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            isExpanded = true
+                            isDragging = true
+                            interactionTick++
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            dragFraction = (down.position.x / w).coerceIn(0f, 1f)
+                            down.consume()
+
+                            var active = true
+                            while (active) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) {
+                                    active = false
+                                } else {
+                                    dragFraction = (change.position.x / w).coerceIn(0f, 1f)
+                                    change.consume()
+                                }
+                            }
+                            onSeekTo((dragFraction * safeDuration).toLong())
+                            isDragging = false
+                            interactionTick++
+                        }
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val trackColor = textColor.copy(alpha = if (isExpanded) 0.28f else 0.2f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(trackHeight)
+                        .clip(CircleShape)
+                        .background(trackColor)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(displayedFraction.coerceIn(0.01f, 1f))
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(accentBlue)
+                    )
+                }
+
+                if (isExpanded && thumbSize > 2.dp) {
+                    val thumbOffset = (maxWidth - thumbSize) * displayedFraction
+                    Box(
+                        modifier = Modifier
+                            .offset(x = thumbOffset)
+                            .size(thumbSize)
+                            .clip(CircleShape)
+                            .background(Color.Black)
+                            .border(2.dp, accentBlue, CircleShape)
+                            .testTag("playback_progress_thumb")
+                    )
+                }
+            }
+
+            Text(
+                text = formatMs(safeDuration),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = if (isExpanded) 13.sp else 11.sp,
+                color = textColor.copy(alpha = if (isExpanded) 0.92f else 0.75f)
+            )
         }
     }
 }

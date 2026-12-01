@@ -19,19 +19,22 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas24UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas27UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(24, styles.size)
-        assertEquals(24, styles.map { it.index }.distinct().size)
+        assertEquals(27, styles.size)
+        assertEquals(27, styles.map { it.index }.distinct().size)
+        assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[24])
+        assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[25])
+        assertEquals(VisualizerStyle.ANALOG_STEREO_VU, styles[26])
 
-        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 19), favoritesOnlyMode = false)
-        assertEquals(24, cfgAll.displayableStyles().size)
+        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 26), favoritesOnlyMode = false)
+        assertEquals(27, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
-        assertEquals(listOf(2, 5, 19), cfgFavOnly.displayableStyles().map { it.index })
+        assertEquals(listOf(2, 5, 26), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(24, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(27, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test

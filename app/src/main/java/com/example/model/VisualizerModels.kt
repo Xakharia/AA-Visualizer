@@ -41,7 +41,10 @@ enum class VisualizerStyle(
     PIXEL_MATRIX(20, "Dot Matrix VU", VisualizerCategory.RETRO, "Retro 16x12 hardware LED matrix display"),
     SOLAR_HALO(21, "Solar Halo", VisualizerCategory.RADIAL, "Luminous breathing aura expanding on bass"),
     ORBITAL_GYRO(22, "Orbital Gyro", VisualizerCategory.RADIAL, "Tilted 3D gyroscopic rings per frequency band"),
-    AUTO_MINIMAL(23, "Auto Horizon", VisualizerCategory.RADIAL, "Low-distraction automotive pulse & horizon")
+    AUTO_MINIMAL(23, "Auto Horizon", VisualizerCategory.RADIAL, "Low-distraction automotive pulse & horizon"),
+    STEREO_LED_VERTICAL(24, "Stereo LED (Vertical)", VisualizerCategory.RETRO, "Vertical stereo blue LED meter with top 2 red peak LEDs"),
+    STEREO_LED_HORIZONTAL(25, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
+    ANALOG_STEREO_VU(26, "Analog Stereo VU", VisualizerCategory.RETRO, "Warm backlit twin analog level meters with swinging needles")
 }
 
 enum class VisualizerColorScheme(val label: String) {

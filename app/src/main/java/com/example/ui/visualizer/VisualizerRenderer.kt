@@ -221,6 +221,9 @@ fun DrawScope.renderVisualizerFrame(
         VisualizerStyle.SOLAR_HALO -> drawSolarHalo(spec, palette, intensity, phase, frame.bass, frame.beatIntensity)
         VisualizerStyle.ORBITAL_GYRO -> drawOrbitalGyro(frame, palette, intensity, phase)
         VisualizerStyle.AUTO_MINIMAL -> drawAutoMinimal(frame, palette, intensity, phase)
+        VisualizerStyle.STEREO_LED_VERTICAL -> drawStereoLedVertical(frame, peaks, intensity, isGlowPass, glow)
+        VisualizerStyle.STEREO_LED_HORIZONTAL -> drawStereoLedHorizontal(frame, peaks, intensity, isGlowPass, glow)
+        VisualizerStyle.ANALOG_STEREO_VU -> drawAnalogStereoVu(frame, peaks, intensity, isGlowPass, glow)
     }
 }
 

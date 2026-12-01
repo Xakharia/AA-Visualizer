@@ -20,6 +20,7 @@ import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
+import com.example.model.VisualizerStyle
 import com.example.service.AudioMonitorService
 import com.example.service.MediaSessionBridge
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,6 +115,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MediaSessionBridge.skipPrev()
     }
 
+    fun seekTo(positionMs: Long) {
+        val dur = currentPlayback.value.durationMs
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE &&
+            currentPlayback.value.packageName == app.packageName
+        ) {
+            container.builtinPlayer.seekTo(clamped)
+        } else {
+            MediaSessionBridge.seekTo(clamped)
+        }
+    }
+
     fun playLocalAudioUri(uri: Uri) {
         viewModelScope.launch {
             repo.setAudioInputSource(AudioInputSource.LOCAL_FILE)
@@ -188,7 +201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Visualizer config & Favorites
     fun selectVisualizerStyle(index: Int) {
         viewModelScope.launch {
-            repo.updateVisualizerConfig { it.copy(styleIndex = index.coerceIn(0, 23)) }
+            repo.updateVisualizerConfig { it.copy(styleIndex = index.coerceIn(0, VisualizerStyle.entries.lastIndex)) }
         }
     }
 

@@ -89,6 +89,7 @@ import com.example.model.VisualizerCategory
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.ui.dashboard.ExpandableSeekProgressBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -111,6 +112,7 @@ fun VisualizerScreen(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
+    onSeekTo: (Long) -> Unit,
     onPickLocalFile: (Uri) -> Unit,
     onSelectStyle: (Int) -> Unit,
     onToggleFavorite: (Int) -> Unit,
@@ -123,7 +125,7 @@ fun VisualizerScreen(
     var phase by remember { mutableFloatStateOf(0f) }
     var renderedFrame by remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
-    val peaks = remember { FloatArray(64) }
+    val peaks = remember { FloatArray(68) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<VisualizerCategory?>(null) }
 
@@ -217,6 +219,7 @@ fun VisualizerScreen(
                         onTogglePlayPause = onTogglePlayPause,
                         onPrevTrack = onPrevTrack,
                         onNextTrack = onNextTrack,
+                        onSeekTo = onSeekTo,
                         onOpenFilePicker = { audioPicker.launch(arrayOf("audio/*")) }
                     )
                     StyleSelectorSection(
@@ -264,6 +267,7 @@ fun VisualizerScreen(
                     onTogglePlayPause = onTogglePlayPause,
                     onPrevTrack = onPrevTrack,
                     onNextTrack = onNextTrack,
+                    onSeekTo = onSeekTo,
                     onOpenFilePicker = { audioPicker.launch(arrayOf("audio/*")) }
                 )
 
@@ -465,6 +469,7 @@ private fun PlaybackControlCard(
     onTogglePlayPause: () -> Unit,
     onPrevTrack: () -> Unit,
     onNextTrack: () -> Unit,
+    onSeekTo: (Long) -> Unit,
     onOpenFilePicker: () -> Unit
 ) {
     Surface(
@@ -509,19 +514,29 @@ private fun PlaybackControlCard(
                         modifier = Modifier
                             .size(50.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
+                            .background(Color.Black)
+                            .border(1.5.dp, Color(0xFF2196F3), CircleShape)
                             .testTag("play_pause_button")
                     ) {
                         Icon(
                             imageVector = if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary
+                            tint = Color.White
                         )
                     }
                     IconButton(onClick = onNextTrack, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Icon(Icons.Default.SkipNext, contentDescription = "Next track")
                     }
                 }
+            }
+
+            if (playback.durationMs > 0L) {
+                ExpandableSeekProgressBar(
+                    positionMs = playback.positionMs,
+                    durationMs = playback.durationMs,
+                    onSeekTo = onSeekTo,
+                    textColor = MaterialTheme.colorScheme.onSurface
+                )
             }
 
             Row(
@@ -567,7 +582,7 @@ private fun StyleSelectorSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (favoritesOnlyMode) "Favorite Visualizers (${styles.size})" else "24 Visualizer Engines",
+                text = if (favoritesOnlyMode) "Favorite Visualizers (${styles.size})" else "${VisualizerStyle.entries.size} Visualizer Engines",
                 style = MaterialTheme.typography.titleMedium
             )
             FilterChip(
@@ -809,7 +824,8 @@ private fun FullscreenVisualizerStage(
                         onClick = onTogglePlayPause,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                            .background(Color.Black, CircleShape)
+                            .border(1.5.dp, Color(0xFF2196F3), CircleShape)
                     ) {
                         Icon(
                             if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,

@@ -2,19 +2,14 @@ package com.example.ui.settings
 
 import android.Manifest
 import android.app.Activity
-import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,14 +32,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Wallpaper
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,7 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.integration.VisualizerWallpaperService
+import androidx.core.content.ContextCompat
 import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AppThemeStyle
 import com.example.model.AudioAnalysisFrame
@@ -85,7 +76,6 @@ import java.util.Locale
 fun SettingsAndToolsScreen(
     activeSource: AudioInputSource,
     engineStatus: String,
-    notificationAccessGranted: Boolean,
     config: VisualizerConfig,
     frame: AudioAnalysisFrame,
     playback: PlaybackMetadata,
@@ -129,11 +119,6 @@ fun SettingsAndToolsScreen(
         onResult = { uri -> uri?.let(onPickLocalFile) }
     )
 
-    val notificationPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { }
-    )
-
     if (screensaverPreview) {
         BackHandler { onSetScreensaverPreview(false) }
         ScreensaverPreviewOverlay(
@@ -152,67 +137,6 @@ fun SettingsAndToolsScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Audio Input Source Selection
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Input", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    engineStatus,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                AudioInputSource.entries.forEach { src ->
-                    val selected = src == activeSource
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                when (src) {
-                                    AudioInputSource.LOCAL_FILE -> {
-                                        onSelectInputSource(src)
-                                        localAudioPicker.launch(arrayOf("audio/*"))
-                                    }
-                                    AudioInputSource.EXTERNAL_SESSION,
-                                    AudioInputSource.MICROPHONE -> {
-                                        onSelectInputSource(src)
-                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }
-                                    AudioInputSource.PLAYBACK_CAPTURE -> {
-                                        onSelectInputSource(src)
-                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                            projectionLauncher.launch(mpm.createScreenCaptureIntent())
-                                        } else {
-                                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }
-                                }
-                            }
-                            .testTag("input_source_${src.name}")
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(src.label, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                src.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Display Frame Rate
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -288,14 +212,14 @@ fun SettingsAndToolsScreen(
             }
         }
 
-        // Home Screen, Charging Screensaver & Android Auto Info
+        // Charging Screensaver & Android Auto Info
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Live Wallpaper, Screensaver & Car", style = MaterialTheme.typography.titleMedium)
+                Text("Screensaver & Car", style = MaterialTheme.typography.titleMedium)
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Charging Screensaver Brightness", style = MaterialTheme.typography.bodyMedium)
@@ -311,31 +235,12 @@ fun SettingsAndToolsScreen(
                     valueRange = 0.2f..1.0f
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-                                    putExtra(
-                                        WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                                        ComponentName(context, VisualizerWallpaperService::class.java)
-                                    )
-                                }
-                                context.startActivity(intent)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Wallpaper, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" Live Wallpaper")
-                    }
-                    Button(
-                        onClick = { onSetScreensaverPreview(true) },
-                        modifier = Modifier.weight(1f).testTag("preview_screensaver_button")
-                    ) {
-                        Icon(Icons.Default.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" Screensaver")
-                    }
+                Button(
+                    onClick = { onSetScreensaverPreview(true) },
+                    modifier = Modifier.fillMaxWidth().testTag("preview_screensaver_button")
+                ) {
+                    Icon(Icons.Default.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(" Screensaver")
                 }
 
                 Row(
@@ -353,38 +258,62 @@ fun SettingsAndToolsScreen(
             }
         }
 
-        // System Permissions & Background Monitoring (bottom of page)
+        // Audio Input Source Selection (bottom of Engine page)
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-            modifier = Modifier.testTag("media_detection_permissions_card")
+            modifier = Modifier.testTag("input_section_card")
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Media Detection & Permissions", style = MaterialTheme.typography.titleMedium)
+                Text("Input", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (notificationAccessGranted) "Notification Access: Granted (Spotify / Poweramp / YT Music monitored)"
-                    else "Notification Access: Not granted yet. Required to detect external players.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (notificationAccessGranted) MaterialTheme.colorScheme.tertiary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    engineStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        },
-                        modifier = Modifier.weight(1f)
+                AudioInputSource.entries.forEach { src ->
+                    val selected = src == activeSource
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                when (src) {
+                                    AudioInputSource.LOCAL_FILE -> {
+                                        onSelectInputSource(src)
+                                        localAudioPicker.launch(arrayOf("audio/*"))
+                                    }
+                                    AudioInputSource.EXTERNAL_SESSION,
+                                    AudioInputSource.MICROPHONE -> {
+                                        onSelectInputSource(src)
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    }
+                                    AudioInputSource.PLAYBACK_CAPTURE -> {
+                                        onSelectInputSource(src)
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                                        } else {
+                                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    }
+                                }
+                            }
+                            .testTag("input_source_${src.name}")
                     ) {
-                        Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" Media Access")
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        OutlinedButton(
-                            onClick = { notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Notification Perm")
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(src.label, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                src.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -404,7 +333,7 @@ private fun ScreensaverPreviewOverlay(
     var phase by remember { mutableFloatStateOf(0f) }
     var renderedFrame by remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
-    val peaks = remember { FloatArray(64) }
+    val peaks = remember { FloatArray(68) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(config.animationSpeed, config.targetFps) {

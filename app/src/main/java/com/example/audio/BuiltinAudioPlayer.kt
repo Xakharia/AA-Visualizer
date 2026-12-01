@@ -36,9 +36,12 @@ class BuiltinAudioPlayer(
     val playbackState: StateFlow<PlaybackMetadata> = _playbackState.asStateFlow()
 
     private var localFileUri: Uri? = null
+    @Volatile
+    private var pendingSeekUs: Long? = null
 
-    fun playLocalFile(uri: Uri) {
+    fun playLocalFile(uri: Uri, startPositionMs: Long = 0L) {
         localFileUri = uri
+        pendingSeekUs = if (startPositionMs > 0L) startPositionMs * 1000L else null
         val meta = extractFileMetadata(uri)
         startLocalFilePlayback(uri, meta)
     }
@@ -48,8 +51,19 @@ class BuiltinAudioPlayer(
         if (current.isPlaying) {
             pause()
         } else {
-            localFileUri?.let { playLocalFile(it) }
+            val resumeMs = current.positionMs
+            localFileUri?.let { playLocalFile(it, resumeMs) }
         }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val dur = _playbackState.value.durationMs
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        pendingSeekUs = clamped * 1000L
+        _playbackState.value = _playbackState.value.copy(
+            positionMs = clamped,
+            updatedAtMs = System.currentTimeMillis()
+        )
     }
 
     fun pause() {
@@ -96,6 +110,11 @@ class BuiltinAudioPlayer(
                     return@launch
                 }
                 extractor.selectTrack(audioTrackIndex)
+                val initialSeekUs = pendingSeekUs
+                if (initialSeekUs != null) {
+                    pendingSeekUs = null
+                    extractor.seekTo(initialSeekUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                }
                 val mime = format.getString(MediaFormat.KEY_MIME)!!
                 val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -123,6 +142,7 @@ class BuiltinAudioPlayer(
                 track.play()
 
                 _playbackState.value = meta.copy(
+                    positionMs = (initialSeekUs ?: 0L) / 1000L,
                     isPlaying = true,
                     status = PlaybackStatus.PLAYING,
                     audioSessionId = track.audioSessionId
@@ -135,6 +155,13 @@ class BuiltinAudioPlayer(
                 val info = MediaCodec.BufferInfo()
                 var eos = false
                 while (isActive && !eos) {
+                    val seekTargetUs = pendingSeekUs
+                    if (seekTargetUs != null) {
+                        pendingSeekUs = null
+                        extractor.seekTo(seekTargetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                        codec.flush()
+                        eos = false
+                    }
                     val inIdx = codec.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
                         val buf = codec.getInputBuffer(inIdx)!!

@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import com.example.model.AudioAnalysisFrame
 import kotlin.math.PI
 import kotlin.math.cos
@@ -380,3 +381,524 @@ internal fun DrawScope.drawAutoMinimal(
         center = Offset(size.width * 0.5f, midY)
     )
 }
+
+private fun updateStereoState(
+    frame: AudioAnalysisFrame,
+    peaks: FloatArray,
+    intensity: Float,
+    isGlowPass: Boolean
+): StereoLevels {
+    val wave = frame.waveform
+    var leftWave = 0f
+    var rightWave = 0f
+    val half = wave.size / 2
+    if (half > 0) {
+        for (i in 0 until half) {
+            leftWave += kotlin.math.abs(wave[i])
+            rightWave += kotlin.math.abs(wave[i + half])
+        }
+        leftWave /= half
+        rightWave /= half
+    }
+
+    val spec = frame.spectrum
+    var oddEnergy = 0f
+    var evenEnergy = 0f
+    for (i in spec.indices) {
+        if (i % 2 == 0) evenEnergy += spec[i] else oddEnergy += spec[i]
+    }
+    val binsHalf = (spec.size / 2).coerceAtLeast(1)
+    evenEnergy /= binsHalf
+    oddEnergy /= binsHalf
+
+    val gain = intensity.coerceIn(0.45f, 1.85f)
+    val leftRaw = ((frame.rms * 0.45f + frame.bass * 0.35f + evenEnergy * 0.30f + leftWave * 0.35f) * gain)
+        .coerceIn(0.02f, 1f)
+    val rightRaw = ((frame.rms * 0.45f + frame.mid * 0.25f + frame.treble * 0.20f + oddEnergy * 0.30f + rightWave * 0.35f) * gain)
+        .coerceIn(0.02f, 1f)
+
+    if (peaks.size < 68) {
+        return StereoLevels(leftRaw, rightRaw, leftRaw, rightRaw, leftRaw, rightRaw)
+    }
+
+    if (!isGlowPass) {
+        peaks[64] = if (leftRaw >= peaks[64]) leftRaw else (peaks[64] - 0.012f).coerceAtLeast(leftRaw)
+        peaks[65] = if (rightRaw >= peaks[65]) rightRaw else (peaks[65] - 0.012f).coerceAtLeast(rightRaw)
+
+        val lAttack = if (leftRaw > peaks[66]) 0.34f else 0.16f
+        val rAttack = if (rightRaw > peaks[67]) 0.34f else 0.16f
+        peaks[66] = (peaks[66] + (leftRaw - peaks[66]) * lAttack).coerceIn(0f, 1f)
+        peaks[67] = (peaks[67] + (rightRaw - peaks[67]) * rAttack).coerceIn(0f, 1f)
+    }
+
+    return StereoLevels(
+        left = leftRaw,
+        right = rightRaw,
+        leftPeak = peaks[64].coerceIn(0f, 1f),
+        rightPeak = peaks[65].coerceIn(0f, 1f),
+        leftNeedle = peaks[66].coerceIn(0f, 1f),
+        rightNeedle = peaks[67].coerceIn(0f, 1f)
+    )
+}
+
+private data class StereoLevels(
+    val left: Float,
+    val right: Float,
+    val leftPeak: Float,
+    val rightPeak: Float,
+    val leftNeedle: Float,
+    val rightNeedle: Float
+)
+
+internal fun DrawScope.drawStereoLedVertical(
+    frame: AudioAnalysisFrame,
+    peaks: FloatArray,
+    intensity: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val segCount = 16
+    val redLedStart = segCount - 2 // Top 2 LEDs in red
+
+    val minDim = min(size.width, size.height)
+    val meterHeight = size.height * 0.72f
+    val meterTop = size.height * 0.11f
+    val colWidth = (minDim * 0.15f).coerceIn(24f, size.width * 0.24f)
+    val colGap = (minDim * 0.08f).coerceIn(14f, size.width * 0.14f)
+    val totalWidth = colWidth * 2f + colGap
+    val startX = (size.width - totalWidth) / 2f
+
+    val segGap = (meterHeight * 0.016f).coerceIn(3f, 8f)
+    val segHeight = (meterHeight - segGap * (segCount - 1)) / segCount
+    val corner = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+
+    val levels = floatArrayOf(stereo.left, stereo.right)
+    val peakVals = floatArrayOf(stereo.leftPeak, stereo.rightPeak)
+    val labels = arrayOf("L", "R")
+
+    val blueBright = Color(0xFF29B6F6)
+    val blueDeep = Color(0xFF0D6EFF)
+    val blueOff = Color(0xFF0D2345).copy(alpha = 0.34f)
+    val redBright = Color(0xFFFF2A4B)
+    val redOff = Color(0xFF470C16).copy(alpha = 0.34f)
+
+    for (ch in 0..1) {
+        val x = startX + ch * (colWidth + colGap)
+        if (!isGlowPass) {
+            drawRoundRect(
+                color = Color(0xFF0B0E17).copy(alpha = 0.85f),
+                topLeft = Offset(x - 10f, meterTop - 10f),
+                size = Size(colWidth + 20f, meterHeight + 20f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f)
+            )
+            drawRoundRect(
+                color = Color(0xFF1F2A44),
+                topLeft = Offset(x - 10f, meterTop - 10f),
+                size = Size(colWidth + 20f, meterHeight + 20f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f),
+                style = Stroke(width = 1.5f)
+            )
+        }
+
+        val litCount = (levels[ch] * segCount).toInt().coerceIn(0, segCount)
+        val peakSeg = (peakVals[ch] * (segCount - 1)).toInt().coerceIn(0, segCount - 1)
+
+        for (s in 0 until segCount) {
+            val y = meterTop + meterHeight - (s + 1) * segHeight - s * segGap
+            val isRedZone = s >= redLedStart
+            val isLit = s < litCount || s == peakSeg
+
+            if (isGlowPass && !isLit) continue
+
+            val activeColor = if (isRedZone) {
+                redBright
+            } else {
+                lerp(blueDeep, blueBright, s / redLedStart.toFloat().coerceAtLeast(1f))
+            }
+            val drawColor = if (isLit) {
+                if (isGlowPass) activeColor.copy(alpha = (0.65f + glow * 0.35f).coerceIn(0f, 1f))
+                else activeColor
+            } else {
+                if (isRedZone) redOff else blueOff
+            }
+
+            drawRoundRect(
+                color = drawColor,
+                topLeft = Offset(x, y),
+                size = Size(colWidth, segHeight),
+                cornerRadius = corner
+            )
+        }
+
+        if (!isGlowPass) {
+            val labelPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                color = android.graphics.Color.argb(220, 185, 210, 245)
+                textSize = (minDim * 0.042f).coerceIn(22f, 36f)
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                labels[ch],
+                x + colWidth / 2f,
+                meterTop + meterHeight + labelPaint.textSize + 14f,
+                labelPaint
+            )
+        }
+    }
+}
+
+internal fun DrawScope.drawStereoLedHorizontal(
+    frame: AudioAnalysisFrame,
+    peaks: FloatArray,
+    intensity: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val segCount = 18
+    val redLedStart = segCount - 2 // Top (rightmost) 2 LEDs in red
+
+    val minDim = min(size.width, size.height)
+    val labelMargin = (minDim * 0.07f).coerceIn(28f, 52f)
+    val meterWidth = (size.width * 0.78f - labelMargin).coerceAtLeast(120f)
+    val meterLeft = (size.width - meterWidth) / 2f + labelMargin * 0.35f
+    val rowHeight = (minDim * 0.13f).coerceIn(22f, size.height * 0.22f)
+    val rowGap = (minDim * 0.07f).coerceIn(14f, size.height * 0.14f)
+    val totalHeight = rowHeight * 2f + rowGap
+    val startY = (size.height - totalHeight) / 2f
+
+    val segGap = (meterWidth * 0.012f).coerceIn(3f, 8f)
+    val segWidth = (meterWidth - segGap * (segCount - 1)) / segCount
+    val corner = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+
+    val levels = floatArrayOf(stereo.left, stereo.right)
+    val peakVals = floatArrayOf(stereo.leftPeak, stereo.rightPeak)
+    val labels = arrayOf("L", "R")
+
+    val blueBright = Color(0xFF29B6F6)
+    val blueDeep = Color(0xFF0D6EFF)
+    val blueOff = Color(0xFF0D2345).copy(alpha = 0.34f)
+    val redBright = Color(0xFFFF2A4B)
+    val redOff = Color(0xFF470C16).copy(alpha = 0.34f)
+
+    for (ch in 0..1) {
+        val y = startY + ch * (rowHeight + rowGap)
+        if (!isGlowPass) {
+            drawRoundRect(
+                color = Color(0xFF0B0E17).copy(alpha = 0.85f),
+                topLeft = Offset(meterLeft - 10f, y - 10f),
+                size = Size(meterWidth + 20f, rowHeight + 20f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f)
+            )
+            drawRoundRect(
+                color = Color(0xFF1F2A44),
+                topLeft = Offset(meterLeft - 10f, y - 10f),
+                size = Size(meterWidth + 20f, rowHeight + 20f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f),
+                style = Stroke(width = 1.5f)
+            )
+        }
+
+        val litCount = (levels[ch] * segCount).toInt().coerceIn(0, segCount)
+        val peakSeg = (peakVals[ch] * (segCount - 1)).toInt().coerceIn(0, segCount - 1)
+
+        for (s in 0 until segCount) {
+            val x = meterLeft + s * (segWidth + segGap)
+            val isRedZone = s >= redLedStart
+            val isLit = s < litCount || s == peakSeg
+
+            if (isGlowPass && !isLit) continue
+
+            val activeColor = if (isRedZone) {
+                redBright
+            } else {
+                lerp(blueDeep, blueBright, s / redLedStart.toFloat().coerceAtLeast(1f))
+            }
+            val drawColor = if (isLit) {
+                if (isGlowPass) activeColor.copy(alpha = (0.65f + glow * 0.35f).coerceIn(0f, 1f))
+                else activeColor
+            } else {
+                if (isRedZone) redOff else blueOff
+            }
+
+            drawRoundRect(
+                color = drawColor,
+                topLeft = Offset(x, y),
+                size = Size(segWidth, rowHeight),
+                cornerRadius = corner
+            )
+        }
+
+        if (!isGlowPass) {
+            val labelPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                color = android.graphics.Color.argb(220, 185, 210, 245)
+                textSize = (minDim * 0.044f).coerceIn(22f, 36f)
+                textAlign = android.graphics.Paint.Align.RIGHT
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                labels[ch],
+                meterLeft - 22f,
+                y + rowHeight * 0.65f,
+                labelPaint
+            )
+        }
+    }
+}
+
+internal fun DrawScope.drawAnalogStereoVu(
+    frame: AudioAnalysisFrame,
+    peaks: FloatArray,
+    intensity: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    if (!isGlowPass) {
+        drawRect(color = Color(0xFF090A0D))
+    }
+
+    val paddingX = size.width * 0.035f
+    val centerGap = (size.width * 0.065f).coerceIn(26f, 80f)
+    val dialDiameter = min(
+        (size.width - paddingX * 2f - centerGap) / 2f,
+        size.height * 0.86f
+    ).coerceAtLeast(80f)
+    val outerR = dialDiameter * 0.56f
+    val centerY = size.height * 0.62f
+    val halfSpan = dialDiameter * 0.50f + centerGap * 0.5f
+    val leftPivot = Offset(size.width * 0.5f - halfSpan, centerY)
+    val rightPivot = Offset(size.width * 0.5f + halfSpan, centerY)
+
+    // Center glowing amber-red indicator lamp between the two arched meters
+    val lampCenter = Offset(size.width * 0.5f, centerY - outerR * 0.28f)
+    val lampRadius = (dialDiameter * 0.048f).coerceIn(6f, 18f)
+    val lampPulse = (0.78f + frame.beatIntensity * 0.22f).coerceIn(0.75f, 1f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFFD56B).copy(alpha = 0.85f * lampPulse),
+                Color(0xFFFF6D00).copy(alpha = 0.55f * lampPulse),
+                Color.Transparent
+            ),
+            center = lampCenter,
+            radius = lampRadius * if (isGlowPass) 4.2f else 2.6f
+        ),
+        radius = lampRadius * if (isGlowPass) 4.2f else 2.6f,
+        center = lampCenter
+    )
+    if (!isGlowPass) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFFFCC4D), Color(0xFFC94A00), Color(0xFF3E1600)),
+                center = Offset(lampCenter.x, lampCenter.y + lampRadius * 0.25f),
+                radius = lampRadius
+            ),
+            radius = lampRadius,
+            center = lampCenter
+        )
+    }
+
+    drawSingleAnalogDial(
+        pivot = leftPivot,
+        outerR = outerR,
+        needleLevel = stereo.leftNeedle,
+        isGlowPass = isGlowPass,
+        glow = glow
+    )
+    drawSingleAnalogDial(
+        pivot = rightPivot,
+        outerR = outerR,
+        needleLevel = stereo.rightNeedle,
+        isGlowPass = isGlowPass,
+        glow = glow
+    )
+}
+
+private fun DrawScope.drawSingleAnalogDial(
+    pivot: Offset,
+    outerR: Float,
+    needleLevel: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val startDeg = 224f
+    val endDeg = 316f
+    val sweepDeg = endDeg - startDeg
+
+    // Arched dial face window with curved raised lower bezel cutout
+    val dialPath = Path().apply {
+        val leftX = pivot.x - outerR * 0.94f
+        val rightX = pivot.x + outerR * 0.94f
+        val baseY = pivot.y - outerR * 0.04f
+        moveTo(leftX, baseY)
+        arcTo(
+            rect = androidx.compose.ui.geometry.Rect(
+                left = pivot.x - outerR,
+                top = pivot.y - outerR,
+                right = pivot.x + outerR,
+                bottom = pivot.y + outerR
+            ),
+            startAngleDegrees = 186f,
+            sweepAngleDegrees = 168f,
+            forceMoveTo = false
+        )
+        // Curved lower bezel cutout rising slightly toward the middle
+        lineTo(rightX, baseY)
+        cubicTo(
+            pivot.x + outerR * 0.36f, pivot.y - outerR * 0.06f,
+            pivot.x + outerR * 0.24f, pivot.y - outerR * 0.16f,
+            pivot.x, pivot.y - outerR * 0.16f
+        )
+        cubicTo(
+            pivot.x - outerR * 0.24f, pivot.y - outerR * 0.16f,
+            pivot.x - outerR * 0.36f, pivot.y - outerR * 0.06f,
+            leftX, baseY
+        )
+        close()
+    }
+
+    if (isGlowPass) {
+        drawPath(
+            path = dialPath,
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFC145).copy(alpha = (0.48f + glow * 0.25f).coerceIn(0f, 0.85f)),
+                    Color(0xFFFF8800).copy(alpha = (0.30f + glow * 0.20f).coerceIn(0f, 0.70f)),
+                    Color.Transparent
+                ),
+                center = Offset(pivot.x, pivot.y - outerR * 0.22f),
+                radius = outerR * 1.15f
+            )
+        )
+        return
+    }
+
+    // Backlit warm amber-orange dial gradient
+    drawPath(
+        path = dialPath,
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFFD05A),
+                Color(0xFFFF9A14),
+                Color(0xFFDF6500)
+            ),
+            center = Offset(pivot.x, pivot.y - outerR * 0.22f),
+            radius = outerR * 1.02f
+        )
+    )
+
+    // Subtle recessed outer rim highlight
+    drawPath(
+        path = dialPath,
+        color = Color(0xFFFFB74D).copy(alpha = 0.55f),
+        style = Stroke(width = 3f)
+    )
+
+    val inkColor = Color(0xFF1A1107)
+    val tickCount = 22
+    val baseArcR = outerR * 0.58f
+
+    // Baseline inner arc + downward end ticks
+    drawArc(
+        color = inkColor,
+        startAngle = startDeg,
+        sweepAngle = sweepDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - baseArcR, pivot.y - baseArcR),
+        size = Size(baseArcR * 2f, baseArcR * 2f),
+        style = Stroke(width = (outerR * 0.014f).coerceIn(1.5f, 3.5f))
+    )
+    for (endAngleDeg in floatArrayOf(startDeg, endDeg)) {
+        val rad = Math.toRadians(endAngleDeg.toDouble()).toFloat()
+        val pOuter = Offset(pivot.x + cos(rad) * baseArcR, pivot.y + sin(rad) * baseArcR)
+        val pInner = Offset(pivot.x + cos(rad) * (baseArcR - outerR * 0.065f), pivot.y + sin(rad) * (baseArcR - outerR * 0.065f))
+        drawLine(inkColor, pOuter, pInner, strokeWidth = (outerR * 0.015f).coerceIn(1.5f, 3.5f))
+    }
+
+    // Graduated dark segments growing wider and taller from MIN to MAX
+    for (i in 0 until tickCount) {
+        val t = i / (tickCount - 1).toFloat()
+        val centerDeg = startDeg + t * sweepDeg
+        val angularHalfSpan = 0.55f + t * t * 1.15f
+        val innerTickR = baseArcR + outerR * 0.018f
+        val outerTickR = innerTickR + outerR * (0.045f + t * 0.068f)
+
+        val a1 = Math.toRadians((centerDeg - angularHalfSpan).toDouble()).toFloat()
+        val a2 = Math.toRadians((centerDeg + angularHalfSpan).toDouble()).toFloat()
+
+        val segPath = Path().apply {
+            moveTo(pivot.x + cos(a1) * innerTickR, pivot.y + sin(a1) * innerTickR)
+            lineTo(pivot.x + cos(a1) * outerTickR, pivot.y + sin(a1) * outerTickR)
+            lineTo(pivot.x + cos(a2) * outerTickR, pivot.y + sin(a2) * outerTickR)
+            lineTo(pivot.x + cos(a2) * innerTickR, pivot.y + sin(a2) * innerTickR)
+            close()
+        }
+        drawPath(segPath, color = inkColor)
+    }
+
+    // Dial text labels: MIN, MAX, LEVEL
+    val minMaxPaint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(28, 18, 8)
+        textSize = (outerR * 0.088f).coerceIn(14f, 28f)
+        textAlign = android.graphics.Paint.Align.CENTER
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+    val minRad = Math.toRadians(startDeg.toDouble()).toFloat()
+    val maxRad = Math.toRadians(endDeg.toDouble()).toFloat()
+    drawContext.canvas.nativeCanvas.drawText(
+        "MIN",
+        pivot.x + cos(minRad) * (baseArcR - outerR * 0.08f) - outerR * 0.08f,
+        pivot.y + sin(minRad) * (baseArcR - outerR * 0.08f) + minMaxPaint.textSize * 0.9f,
+        minMaxPaint
+    )
+    drawContext.canvas.nativeCanvas.drawText(
+        "MAX",
+        pivot.x + cos(maxRad) * (baseArcR - outerR * 0.08f) + outerR * 0.08f,
+        pivot.y + sin(maxRad) * (baseArcR - outerR * 0.08f) + minMaxPaint.textSize * 0.9f,
+        minMaxPaint
+    )
+
+    val levelPaint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(26, 17, 7)
+        textSize = (outerR * 0.145f).coerceIn(22f, 44f)
+        textAlign = android.graphics.Paint.Align.CENTER
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        letterSpacing = 0.08f
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "LEVEL",
+        pivot.x,
+        pivot.y - outerR * 0.30f,
+        levelPaint
+    )
+
+    // Swinging needle clipped inside the dial window
+    val needleAngleDeg = startDeg + needleLevel.coerceIn(0f, 1f) * sweepDeg
+    val needleRad = Math.toRadians(needleAngleDeg.toDouble()).toFloat()
+    val needleStart = Offset(
+        pivot.x + cos(needleRad) * (outerR * 0.12f),
+        pivot.y + sin(needleRad) * (outerR * 0.12f)
+    )
+    val needleTip = Offset(
+        pivot.x + cos(needleRad) * (baseArcR + outerR * 0.14f),
+        pivot.y + sin(needleRad) * (baseArcR + outerR * 0.14f)
+    )
+
+    drawContext.canvas.save()
+    drawContext.canvas.clipPath(dialPath)
+    drawLine(
+        color = Color(0xFF140D06),
+        start = needleStart,
+        end = needleTip,
+        strokeWidth = (outerR * 0.022f).coerceIn(2.5f, 5.5f),
+        cap = StrokeCap.Round
+    )
+    drawContext.canvas.restore()
+}
+

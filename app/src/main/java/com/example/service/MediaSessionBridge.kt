@@ -191,7 +191,16 @@ object MediaSessionBridge {
     }
 
     fun seekTo(positionMs: Long) {
-        activeController?.transportControls?.seekTo(positionMs)
+        val current = _externalPlayback.value
+        val dur = current?.durationMs ?: 0L
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        activeController?.transportControls?.seekTo(clamped)
+        if (current != null) {
+            _externalPlayback.value = current.copy(
+                positionMs = clamped,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        }
     }
 
     fun pollActiveSessions(context: Context) {
