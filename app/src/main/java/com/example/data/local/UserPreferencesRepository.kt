@@ -35,6 +35,7 @@ class UserPreferencesRepository(private val context: Context) {
         val FREQ_TILT = floatPreferencesKey("freq_tilt")
         val ANIM_SPEED = floatPreferencesKey("anim_speed")
         val TARGET_FPS = intPreferencesKey("target_fps")
+        val GLOW_BLUR = floatPreferencesKey("glow_blur")
         val BRIGHTNESS = floatPreferencesKey("brightness")
         val TRANSPARENCY = floatPreferencesKey("transparency")
         val SHOW_TRACK = booleanPreferencesKey("show_track")
@@ -83,6 +84,7 @@ class UserPreferencesRepository(private val context: Context) {
             frequencyTilt = prefs[Keys.FREQ_TILT] ?: 0.0f,
             animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
             targetFps = validFps,
+            glowBlur = (prefs[Keys.GLOW_BLUR] ?: 0.72f).coerceIn(0f, 1f),
             brightness = prefs[Keys.BRIGHTNESS] ?: 1.0f,
             transparency = prefs[Keys.TRANSPARENCY] ?: 0.9f,
             showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
@@ -116,6 +118,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.FREQ_TILT] = updated.frequencyTilt
             prefs[Keys.ANIM_SPEED] = updated.animationSpeed
             prefs[Keys.TARGET_FPS] = validFps
+            prefs[Keys.GLOW_BLUR] = updated.glowBlur.coerceIn(0f, 1f)
             prefs[Keys.BRIGHTNESS] = updated.brightness
             prefs[Keys.TRANSPARENCY] = updated.transparency
             prefs[Keys.SHOW_TRACK] = updated.showTrackOverlay

@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -39,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,7 +63,7 @@ import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.visualizer.renderVisualizerFrame
+import com.example.ui.visualizer.VisualizerCanvas
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -89,7 +87,6 @@ fun CarDashboardScreen(
     onCycleColorScheme: () -> VisualizerColorScheme,
     onToggleFavorite: (Int) -> Unit,
     onSetFavoritesOnly: (Boolean) -> Unit,
-    onSetIntensity: (Float) -> Unit,
     onAdjustVolume: (Int) -> Int,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     onNavigateVisualizerStyles: () -> Unit,
@@ -103,8 +100,6 @@ fun CarDashboardScreen(
     val peaks = remember { FloatArray(64) }
 
     var showHud by remember { mutableStateOf(true) }
-    var showIntensityBar by remember { mutableStateOf(true) }
-    var intensityInteractionTick by remember { mutableIntStateOf(0) }
 
     var volumeBannerPercent by remember { mutableStateOf<Int?>(null) }
     var styleBannerTitle by remember { mutableStateOf<String?>(null) }
@@ -127,16 +122,6 @@ fun CarDashboardScreen(
                     renderedFrame = latestFrame
                 }
             }
-        }
-    }
-
-    LaunchedEffect(intensityInteractionTick, showHud) {
-        if (showHud) {
-            showIntensityBar = true
-            delay(3000)
-            showIntensityBar = false
-        } else {
-            showIntensityBar = false
         }
     }
 
@@ -283,12 +268,7 @@ fun CarDashboardScreen(
                                 }
                                 .pointerInput(Unit) {
                                     detectTapGestures(
-                                        onTap = {
-                                            showHud = !showHud
-                                            if (showHud) {
-                                                intensityInteractionTick++
-                                            }
-                                        },
+                                        onTap = { showHud = !showHud },
                                         onDoubleTap = {
                                             val nextPalette = onCycleColorScheme()
                                             paletteBannerLabel = nextPalette.label
@@ -305,16 +285,15 @@ fun CarDashboardScreen(
                                 )
                             }
 
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                renderVisualizerFrame(
-                                    frame = renderedFrame,
-                                    config = config,
-                                    phase = phase,
-                                    peaks = peaks,
-                                    albumPrimary = albumColors.first,
-                                    albumSecondary = albumColors.second
-                                )
-                            }
+                            VisualizerCanvas(
+                                frame = renderedFrame,
+                                config = config,
+                                phase = phase,
+                                peaks = peaks,
+                                albumPrimary = albumColors.first,
+                                albumSecondary = albumColors.second,
+                                modifier = Modifier.fillMaxSize()
+                            )
 
                             Column(
                                 modifier = Modifier.align(Alignment.Center),
@@ -393,12 +372,6 @@ fun CarDashboardScreen(
                                 activeSource = activeSource,
                                 albumBitmap = albumBitmap,
                                 currentLyric = currentLyric,
-                                showIntensityBar = showIntensityBar,
-                                onShowIntensity = { intensityInteractionTick++ },
-                                onSetIntensity = { value ->
-                                    intensityInteractionTick++
-                                    onSetIntensity(value)
-                                },
                                 onPrevTrack = onPrevTrack,
                                 onTogglePlayPause = onTogglePlayPause,
                                 onNextTrack = onNextTrack,

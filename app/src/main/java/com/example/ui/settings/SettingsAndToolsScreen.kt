@@ -16,7 +16,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -76,7 +75,7 @@ import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.AccentPaletteOptions
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.visualizer.renderVisualizerFrame
+import com.example.ui.visualizer.VisualizerCanvas
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -208,43 +207,6 @@ fun SettingsAndToolsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                    }
-                }
-            }
-        }
-
-        // System Permissions & Background Monitoring
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Media Detection & Permissions", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (notificationAccessGranted) "Notification Access: Granted (Spotify / Poweramp / YT Music monitored)"
-                    else "Notification Access: Not granted yet. Required to detect external players.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (notificationAccessGranted) MaterialTheme.colorScheme.tertiary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" Media Access")
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        OutlinedButton(
-                            onClick = { notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Notification Perm")
                         }
                     }
                 }
@@ -390,6 +352,44 @@ fun SettingsAndToolsScreen(
                 }
             }
         }
+
+        // System Permissions & Background Monitoring (bottom of page)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            modifier = Modifier.testTag("media_detection_permissions_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Media Detection & Permissions", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (notificationAccessGranted) "Notification Access: Granted (Spotify / Poweramp / YT Music monitored)"
+                    else "Notification Access: Not granted yet. Required to detect external players.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (notificationAccessGranted) MaterialTheme.colorScheme.tertiary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(" Media Access")
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        OutlinedButton(
+                            onClick = { notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Notification Perm")
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -438,9 +438,13 @@ private fun ScreensaverPreviewOverlay(
             .background(Color.Black)
             .clickable { onDismiss() }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            renderVisualizerFrame(renderedFrame, oledCfg, phase, peaks)
-        }
+        VisualizerCanvas(
+            frame = renderedFrame,
+            config = oledCfg,
+            phase = phase,
+            peaks = peaks,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(modifier = Modifier.align(Alignment.TopStart).padding(28.dp)) {
             Text(
                 clock,

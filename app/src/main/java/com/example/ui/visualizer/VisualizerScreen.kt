@@ -343,16 +343,15 @@ private fun VisualizerStageCard(
                 )
             }
 
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                renderVisualizerFrame(
-                    frame = frame,
-                    config = config,
-                    phase = phase,
-                    peaks = peaks,
-                    albumPrimary = albumColors.first,
-                    albumSecondary = albumColors.second
-                )
-            }
+            VisualizerCanvas(
+                frame = frame,
+                config = config,
+                phase = phase,
+                peaks = peaks,
+                albumPrimary = albumColors.first,
+                albumSecondary = albumColors.second,
+                modifier = Modifier.fillMaxSize()
+            )
 
             // Top telemetry + controls
             Row(
@@ -716,6 +715,9 @@ private fun VisualizerCustomizationSheet(
         SliderParam("Intensity", config.intensity, 0.3f..2.0f) { v ->
             onUpdateConfig { it.copy(intensity = v) }
         }
+        SliderParam("Glow & Blur Softness", config.glowBlur, 0.0f..1.0f) { v ->
+            onUpdateConfig { it.copy(glowBlur = v) }
+        }
         SliderParam("Sensitivity", config.sensitivity, 0.3f..2.5f) { v ->
             onUpdateConfig { it.copy(sensitivity = v) }
         }
@@ -859,9 +861,15 @@ private fun FullscreenVisualizerStage(
                     modifier = Modifier.fillMaxSize().alpha(0.18f)
                 )
             }
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                renderVisualizerFrame(frame, config, phase, peaks, albumColors.first, albumColors.second)
-            }
+            VisualizerCanvas(
+                frame = frame,
+                config = config,
+                phase = phase,
+                peaks = peaks,
+                albumPrimary = albumColors.first,
+                albumSecondary = albumColors.second,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         AnimatedVisibility(visible = showHud) {

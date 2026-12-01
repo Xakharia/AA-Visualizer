@@ -88,6 +88,7 @@ data class VisualizerConfig(
     val frequencyTilt: Float = 0.0f,
     val animationSpeed: Float = 1.0f,
     val targetFps: Int = 60,
+    val glowBlur: Float = 0.72f,
     val brightness: Float = 1.0f,
     val transparency: Float = 0.9f,
     val showTrackOverlay: Boolean = true,

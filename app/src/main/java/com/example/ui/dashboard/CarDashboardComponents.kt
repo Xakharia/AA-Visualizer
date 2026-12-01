@@ -1,8 +1,6 @@
 package com.example.ui.dashboard
 
 import android.graphics.Bitmap
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -147,9 +144,6 @@ internal fun CarAutoBottomDeck(
     activeSource: AudioInputSource,
     albumBitmap: Bitmap?,
     currentLyric: String?,
-    showIntensityBar: Boolean,
-    onShowIntensity: () -> Unit,
-    onSetIntensity: (Float) -> Unit,
     onPrevTrack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
@@ -176,41 +170,6 @@ internal fun CarAutoBottomDeck(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
                 )
-            }
-        }
-
-        androidx.compose.animation.AnimatedVisibility(
-            visible = showIntensityBar,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.Black.copy(alpha = 0.56f)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Intensity",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
-                    Slider(
-                        value = config.intensity,
-                        onValueChange = onSetIntensity,
-                        valueRange = 0.3f..2.0f,
-                        modifier = Modifier.weight(1f).testTag("auto_intensity_slider")
-                    )
-                    Text(
-                        text = "${(config.intensity * 100).toInt()}%",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
             }
         }
 
@@ -276,45 +235,14 @@ internal fun CarAutoBottomDeck(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = if (isWide) Arrangement.End else Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!isWide) {
                         CarTransportRow(playback.isPlaying, onPrevTrack, onTogglePlayPause, onNextTrack)
-                    } else {
-                        Surface(
-                            onClick = onShowIntensity,
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.1f),
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("show_intensity_button")
-                        ) {
-                            Text(
-                                text = "Intensity ${(config.intensity * 100).toInt()}%",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 12.sp,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (!isWide) {
-                            Surface(
-                                onClick = onShowIntensity,
-                                shape = RoundedCornerShape(50),
-                                color = Color.White.copy(alpha = 0.1f),
-                                modifier = Modifier.minimumInteractiveComponentSize().testTag("show_intensity_button")
-                            ) {
-                                Text(
-                                    text = "${(config.intensity * 100).toInt()}%",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
                         IconButton(onClick = onNavigateVisualizerStyles, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_visualizer")) {
                             Icon(Icons.Default.GraphicEq, contentDescription = "24 Visualizers & Favorites", tint = Color.White)
                         }

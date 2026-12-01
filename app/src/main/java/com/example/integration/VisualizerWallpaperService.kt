@@ -1,5 +1,6 @@
 package com.example.integration
 
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -28,10 +29,16 @@ class VisualizerWallpaperService : WallpaperService() {
 
         private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
+            strokeCap = Paint.Cap.ROUND
         }
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 5f
+        }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            maskFilter = BlurMaskFilter(22f, BlurMaskFilter.Blur.NORMAL)
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -81,6 +88,10 @@ class VisualizerWallpaperService : WallpaperService() {
             val cy = h / 2f
             val baseR = min(w, h) * (0.22f + bass * 0.08f)
 
+            glowPaint.color = Color.argb(120, 0, 229, 255)
+            glowPaint.strokeWidth = 14f
+            canvas.drawCircle(cx, cy, baseR * 0.88f, glowPaint)
+
             ringPaint.color = Color.argb(180, 0, 229, 255)
             canvas.drawCircle(cx, cy, baseR * 0.88f, ringPaint)
 
@@ -94,6 +105,10 @@ class VisualizerWallpaperService : WallpaperService() {
                 val y1 = cy + sin(angle) * baseR
                 val x2 = cx + cos(angle) * (baseR + len)
                 val y2 = cy + sin(angle) * (baseR + len)
+                glowPaint.color = if (i % 2 == 0) Color.argb(115, 0, 229, 255) else Color.argb(115, 124, 77, 255)
+                glowPaint.strokeWidth = 14f
+                canvas.drawLine(x1, y1, x2, y2, glowPaint)
+
                 barPaint.color = if (i % 2 == 0) Color.rgb(0, 229, 255) else Color.rgb(124, 77, 255)
                 barPaint.strokeWidth = 6f
                 canvas.drawLine(x1, y1, x2, y2, barPaint)

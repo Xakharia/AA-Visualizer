@@ -60,9 +60,10 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("auto_favorite_toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("auto_favorites_only_chip").assertIsDisplayed()
         composeRule.onNodeWithText("\uD83C\uDF1F").assertIsDisplayed()
-        composeRule.onNodeWithTag("auto_intensity_slider").assertIsDisplayed()
 
-        // Removed boxes/buttons/labels must not be present
+        // Removed boxes/buttons/labels and main-menu intensity control must not be present
+        composeRule.onNodeWithTag("auto_intensity_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("show_intensity_button").assertDoesNotExist()
         composeRule.onNodeWithTag("auto_nav_equalizer").assertDoesNotExist()
         composeRule.onNodeWithTag("change_input_button").assertDoesNotExist()
         composeRule.onNodeWithTag("authorize_capture_button").assertDoesNotExist()
@@ -74,13 +75,6 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput { doubleClick() }
         composeRule.mainClock.advanceTimeBy(150)
         composeRule.onNodeWithText("Palette: Neon Violet").assertIsDisplayed()
-
-        // Intensity bar fades out after 3 seconds and returns when tapped via pill
-        composeRule.mainClock.advanceTimeBy(3200)
-        composeRule.onNodeWithTag("auto_intensity_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("show_intensity_button").performClick()
-        composeRule.mainClock.advanceTimeBy(200)
-        composeRule.onNodeWithTag("auto_intensity_slider").assertIsDisplayed()
 
         // Toggle out of fullscreen to verify Android Auto presets & 4-tab navigation bar (no EQ tab)
         composeRule.onNodeWithTag("car_fullscreen_toggle").performClick()
@@ -116,6 +110,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("30 FPS").assertIsDisplayed()
 
         composeRule.onNodeWithTag("preview_screensaver_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("media_detection_permissions_card")
             .performScrollTo()
             .assertIsDisplayed()
     }

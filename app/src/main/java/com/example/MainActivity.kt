@@ -324,7 +324,6 @@ fun AAVisualizerRoot(
                             onCycleColorScheme = viewModel::cycleColorScheme,
                             onToggleFavorite = viewModel::toggleFavoriteStyle,
                             onSetFavoritesOnly = viewModel::setFavoritesOnlyMode,
-                            onSetIntensity = viewModel::setVisualizerIntensity,
                             onAdjustVolume = viewModel::adjustMediaVolume,
                             onUpdateConfig = viewModel::updateVisualizerConfig,
                             onNavigateVisualizerStyles = { navigateTab(ROUTE_VISUALIZER) },

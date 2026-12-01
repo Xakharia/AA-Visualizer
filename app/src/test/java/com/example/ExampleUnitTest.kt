@@ -38,6 +38,7 @@ class ExampleUnitTest {
     fun fpsOptionsAndColorSchemesAreValid() {
         assertEquals(listOf(15, 25, 30, 60), ALLOWED_FPS_OPTIONS)
         assertEquals(60, VisualizerConfig().targetFps)
+        assertTrue(VisualizerConfig().glowBlur > 0.5f)
         assertTrue(VisualizerColorScheme.entries.size >= 2)
     }
 

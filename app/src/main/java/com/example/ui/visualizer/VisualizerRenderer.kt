@@ -1,5 +1,13 @@
 package com.example.ui.visualizer
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -10,6 +18,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.dp
 import com.example.model.AudioAnalysisFrame
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
@@ -25,6 +34,51 @@ data class VisualizerPalette(
     val tertiary: Color,
     val highlight: Color
 )
+
+@Composable
+fun VisualizerCanvas(
+    frame: AudioAnalysisFrame,
+    config: VisualizerConfig,
+    phase: Float,
+    peaks: FloatArray,
+    albumPrimary: Color? = null,
+    albumSecondary: Color? = null,
+    modifier: Modifier = Modifier
+) {
+    val glow = config.glowBlur.coerceIn(0f, 1f)
+    Box(modifier = modifier) {
+        if (glow > 0.02f) {
+            val blurRadius = (8f + glow * 20f).dp
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(radius = blurRadius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                    .alpha(0.58f + glow * 0.37f)
+            ) {
+                renderVisualizerFrame(
+                    frame = frame,
+                    config = config,
+                    phase = phase,
+                    peaks = peaks,
+                    albumPrimary = albumPrimary,
+                    albumSecondary = albumSecondary,
+                    isGlowPass = true
+                )
+            }
+        }
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            renderVisualizerFrame(
+                frame = frame,
+                config = config,
+                phase = phase,
+                peaks = peaks,
+                albumPrimary = albumPrimary,
+                albumSecondary = albumSecondary,
+                isGlowPass = false
+            )
+        }
+    }
+}
 
 fun resolveVisualizerPalette(
     config: VisualizerConfig,
@@ -81,20 +135,65 @@ fun DrawScope.renderVisualizerFrame(
     phase: Float,
     peaks: FloatArray,
     albumPrimary: Color? = null,
-    albumSecondary: Color? = null
+    albumSecondary: Color? = null,
+    isGlowPass: Boolean = false
 ) {
-    val palette = resolveVisualizerPalette(config, albumPrimary, albumSecondary)
-    val intensity = config.intensity.coerceIn(0.3f, 2.0f)
+    val rawPalette = resolveVisualizerPalette(config, albumPrimary, albumSecondary)
+    val glow = config.glowBlur.coerceIn(0f, 1f)
+    val palette = if (isGlowPass) {
+        val boost = (0.65f + glow * 0.35f).coerceIn(0f, 1f)
+        VisualizerPalette(
+            primary = rawPalette.primary.copy(alpha = (rawPalette.primary.alpha * boost).coerceIn(0f, 1f)),
+            secondary = rawPalette.secondary.copy(alpha = (rawPalette.secondary.alpha * boost).coerceIn(0f, 1f)),
+            tertiary = rawPalette.tertiary.copy(alpha = (rawPalette.tertiary.alpha * boost).coerceIn(0f, 1f)),
+            highlight = rawPalette.highlight.copy(alpha = (rawPalette.highlight.alpha * 0.8f * boost).coerceIn(0f, 1f))
+        )
+    } else if (glow > 0.05f) {
+        // Soften crisp edges slightly by blending alpha gently when softening is active
+        val softAlpha = (1f - glow * 0.10f).coerceIn(0.82f, 1f)
+        VisualizerPalette(
+            primary = rawPalette.primary.copy(alpha = rawPalette.primary.alpha * softAlpha),
+            secondary = rawPalette.secondary.copy(alpha = rawPalette.secondary.alpha * softAlpha),
+            tertiary = rawPalette.tertiary.copy(alpha = rawPalette.tertiary.alpha * softAlpha),
+            highlight = rawPalette.highlight.copy(alpha = rawPalette.highlight.alpha * softAlpha)
+        )
+    } else {
+        rawPalette
+    }
+
+    val baseIntensity = config.intensity.coerceIn(0.3f, 2.0f)
+    val intensity = if (isGlowPass) (baseIntensity * (1.03f + glow * 0.07f)).coerceIn(0.3f, 2.15f) else baseIntensity
     val spec = frame.spectrum
 
-    // Update peak-hold array
-    for (i in 0 until min(spec.size, peaks.size)) {
-        val v = (spec[i] * intensity).coerceIn(0f, 1f)
-        if (v >= peaks[i]) {
-            peaks[i] = v
-        } else {
-            peaks[i] = (peaks[i] - 0.012f).coerceAtLeast(v)
+    if (!isGlowPass) {
+        // Update peak-hold array once per frame
+        for (i in 0 until min(spec.size, peaks.size)) {
+            val v = (spec[i] * baseIntensity).coerceIn(0f, 1f)
+            if (v >= peaks[i]) {
+                peaks[i] = v
+            } else {
+                peaks[i] = (peaks[i] - 0.012f).coerceAtLeast(v)
+            }
         }
+    }
+
+    if (glow > 0.05f && isGlowPass) {
+        // Soft ambient beat-reactive bloom halo behind the active visualizer
+        val center = Offset(size.width * 0.5f, size.height * 0.52f)
+        val bloomRadius = min(size.width, size.height) * (0.55f + frame.bass * 0.22f + frame.beatIntensity * 0.14f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    palette.primary.copy(alpha = (0.20f + frame.bass * 0.22f) * glow),
+                    palette.secondary.copy(alpha = (0.10f + frame.beatIntensity * 0.14f) * glow),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = bloomRadius.coerceAtLeast(16f)
+            ),
+            radius = bloomRadius.coerceAtLeast(16f),
+            center = center
+        )
     }
 
     when (config.activeStyle) {

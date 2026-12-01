@@ -1,7 +1,6 @@
 package com.example.integration
 
 import android.service.dreams.DreamService
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +36,7 @@ import com.example.AAVisualizerApp
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
-import com.example.ui.visualizer.renderVisualizerFrame
+import com.example.ui.visualizer.VisualizerCanvas
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -134,9 +133,13 @@ private fun DreamVisualizerContent(app: AAVisualizerApp) {
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            renderVisualizerFrame(renderedFrame, effectiveCfg, phase, peaks)
-        }
+        VisualizerCanvas(
+            frame = renderedFrame,
+            config = effectiveCfg,
+            phase = phase,
+            peaks = peaks,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
