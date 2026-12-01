@@ -1,27 +1,17 @@
 package com.example.ui.dashboard
 
-import android.Manifest
-import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.media.projection.MediaProjectionManager
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -40,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,38 +39,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.CarScreenPreset
-import com.example.model.EqProfile
 import com.example.model.LyricsUiState
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
+import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.renderVisualizerFrame
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
 @Composable
@@ -88,12 +74,8 @@ fun CarDashboardScreen(
     frame: AudioAnalysisFrame,
     config: VisualizerConfig,
     playback: PlaybackMetadata,
-    activeSessions: List<PlaybackMetadata>,
-    activeProfile: EqProfile,
     currentDevice: OutputDeviceType,
     activeSource: AudioInputSource,
-    hasActiveProjection: Boolean,
-    notificationAccessGranted: Boolean,
     mediaVolumePercent: Int,
     lyricsState: LyricsUiState,
     albumBitmap: Bitmap?,
@@ -103,83 +85,61 @@ fun CarDashboardScreen(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
-    onSelectMediaApp: (String) -> Unit,
-    onCycleEqProfile: () -> Unit,
     onCycleVisualizer: (Int) -> Unit,
+    onCycleColorScheme: () -> VisualizerColorScheme,
     onToggleFavorite: (Int) -> Unit,
     onSetFavoritesOnly: (Boolean) -> Unit,
     onSetIntensity: (Float) -> Unit,
     onAdjustVolume: (Int) -> Int,
-    onSelectInputSource: (AudioInputSource) -> Unit,
-    onPickLocalFile: (Uri) -> Unit,
-    onMediaProjectionResult: (Int, Intent) -> Unit,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
-    onNavigateEqualizer: () -> Unit,
     onNavigateVisualizerStyles: () -> Unit,
     onNavigateLyrics: () -> Unit,
     onNavigateSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var phase by remember { mutableFloatStateOf(0f) }
+    var renderedFrame by remember { mutableStateOf(frame) }
+    val latestFrame by rememberUpdatedState(frame)
     val peaks = remember { FloatArray(64) }
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
     var showHud by remember { mutableStateOf(true) }
-    var showInputDialog by remember { mutableStateOf(false) }
+    var showIntensityBar by remember { mutableStateOf(true) }
+    var intensityInteractionTick by remember { mutableIntStateOf(0) }
+
     var volumeBannerPercent by remember { mutableStateOf<Int?>(null) }
     var styleBannerTitle by remember { mutableStateOf<String?>(null) }
-    var pendingCaptureRequest by remember { mutableStateOf(false) }
+    var paletteBannerLabel by remember { mutableStateOf<String?>(null) }
 
-    val projectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-        onResult = { result ->
-            val data = result.data
-            if (result.resultCode == Activity.RESULT_OK && data != null) {
-                onMediaProjectionResult(result.resultCode, data)
+    LaunchedEffect(config.animationSpeed, config.targetFps) {
+        val fps = config.targetFps.coerceIn(15, 60)
+        val intervalNs = 1_000_000_000L / fps
+        var lastTickNs = 0L
+        while (true) {
+            withFrameNanos { nowNs ->
+                if (lastTickNs == 0L || nowNs - lastTickNs >= intervalNs) {
+                    val dtSec = if (lastTickNs == 0L) {
+                        1f / fps
+                    } else {
+                        ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                    }
+                    lastTickNs = nowNs
+                    phase += dtSec * config.animationSpeed
+                    renderedFrame = latestFrame
+                }
             }
         }
-    )
+    }
 
-    val recordAudioLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            if (granted && pendingCaptureRequest) {
-                pendingCaptureRequest = false
-                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                projectionLauncher.launch(mpm.createScreenCaptureIntent())
-            } else {
-                pendingCaptureRequest = false
-            }
-        }
-    )
-
-    val localAudioPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri -> uri?.let(onPickLocalFile) }
-    )
-
-    fun launchInternalCaptureFlow() {
-        onSelectInputSource(AudioInputSource.PLAYBACK_CAPTURE)
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+    LaunchedEffect(intensityInteractionTick, showHud) {
+        if (showHud) {
+            showIntensityBar = true
+            delay(3000)
+            showIntensityBar = false
         } else {
-            pendingCaptureRequest = true
-            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            showIntensityBar = false
         }
     }
 
-    LaunchedEffect(config.animationSpeed) {
-        while (true) {
-            withFrameNanos { phase += 0.016f * config.animationSpeed }
-        }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1000)
-        }
-    }
     LaunchedEffect(volumeBannerPercent) {
         if (volumeBannerPercent != null) {
             delay(1600)
@@ -192,12 +152,17 @@ fun CarDashboardScreen(
             styleBannerTitle = null
         }
     }
+    LaunchedEffect(paletteBannerLabel) {
+        if (paletteBannerLabel != null) {
+            delay(1500)
+            paletteBannerLabel = null
+        }
+    }
 
     if (!isFullscreen) {
         BackHandler { onSetFullscreen(true) }
     }
 
-    val clockText = remember(nowMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
     val currentLyric = lyricsState.lyrics?.lines?.getOrNull(lyricsState.activeLineIndex)?.text
 
     Column(
@@ -250,110 +215,113 @@ fun CarDashboardScreen(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(config.styleIndex, config.favoritesOnlyMode) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    totalDx = 0f
-                                    totalDy = 0f
-                                    volStepAccum = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    totalDx += dragAmount.x
-                                    totalDy += dragAmount.y
-                                    if (abs(totalDy) > abs(totalDx) * 1.25f) {
-                                        volStepAccum += dragAmount.y
-                                        if (volStepAccum <= -56f) {
-                                            volumeBannerPercent = onAdjustVolume(1)
-                                            volStepAccum = 0f
-                                        } else if (volStepAccum >= 56f) {
-                                            volumeBannerPercent = onAdjustVolume(-1)
-                                            volStepAccum = 0f
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (abs(totalDx) > abs(totalDy) && abs(totalDx) > 64f) {
-                                        val delta = if (totalDx < 0f) 1 else -1
-                                        onCycleVisualizer(delta)
-                                        val list = config.displayableStyles()
-                                        val cur = list.indexOfFirst { it.index == config.styleIndex }.coerceAtLeast(0)
-                                        val nextStyle = list[((cur + delta) % list.size + list.size) % list.size]
-                                        styleBannerTitle = nextStyle.title
-                                    }
-                                    totalDx = 0f
-                                    totalDy = 0f
-                                    volStepAccum = 0f
-                                }
-                            )
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { showHud = !showHud }
+                        .then(if (isFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
                 ) {
                     val isWide = maxWidth > maxHeight
 
-                    if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
-                        Image(
-                            bitmap = albumBitmap.asImageBitmap(),
-                            contentDescription = "Album artwork backdrop",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().alpha(0.22f)
-                        )
-                    }
-
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        renderVisualizerFrame(frame, config, phase, peaks, albumColors.first, albumColors.second)
-                    }
-
-                    if (showHud) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (isWide) 180.dp else 280.dp)
-                                .align(Alignment.BottomCenter)
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))))
-                        )
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showHud,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (isFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
-                            .padding(14.dp)
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showHud,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
                             CarAutoTopBar(
-                                clockText = clockText,
                                 config = config,
-                                playback = playback,
-                                activeSource = activeSource,
-                                hasActiveProjection = hasActiveProjection,
-                                notificationAccessGranted = notificationAccessGranted,
-                                activeSessions = activeSessions,
                                 isFullscreen = isFullscreen,
                                 onToggleFavorite = onToggleFavorite,
                                 onSetFavoritesOnly = onSetFavoritesOnly,
-                                onOpenInputDialog = { showInputDialog = true },
                                 onToggleFullscreen = { onSetFullscreen(!isFullscreen) },
-                                onLaunchCaptureAuth = ::launchInternalCaptureFlow,
-                                onOpenNotificationAccess = {
-                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                                },
-                                onSelectMediaApp = onSelectMediaApp,
-                                modifier = Modifier.align(Alignment.TopCenter)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clipToBounds()
+                                .testTag("visualizer_touch_surface")
+                                .pointerInput(config.styleIndex, config.favoritesOnlyMode) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            totalDx = 0f
+                                            totalDy = 0f
+                                            volStepAccum = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            totalDx += dragAmount.x
+                                            totalDy += dragAmount.y
+                                            if (abs(totalDy) > abs(totalDx) * 1.25f) {
+                                                volStepAccum += dragAmount.y
+                                                if (volStepAccum <= -56f) {
+                                                    volumeBannerPercent = onAdjustVolume(1)
+                                                    volStepAccum = 0f
+                                                } else if (volStepAccum >= 56f) {
+                                                    volumeBannerPercent = onAdjustVolume(-1)
+                                                    volStepAccum = 0f
+                                                }
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (abs(totalDx) > abs(totalDy) && abs(totalDx) > 64f) {
+                                                val delta = if (totalDx < 0f) 1 else -1
+                                                onCycleVisualizer(delta)
+                                                val list = config.displayableStyles()
+                                                val cur = list.indexOfFirst { it.index == config.styleIndex }.coerceAtLeast(0)
+                                                val nextStyle = list[((cur + delta) % list.size + list.size) % list.size]
+                                                styleBannerTitle = nextStyle.title
+                                            }
+                                            totalDx = 0f
+                                            totalDy = 0f
+                                            volStepAccum = 0f
+                                        }
+                                    )
+                                }
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            showHud = !showHud
+                                            if (showHud) {
+                                                intensityInteractionTick++
+                                            }
+                                        },
+                                        onDoubleTap = {
+                                            val nextPalette = onCycleColorScheme()
+                                            paletteBannerLabel = nextPalette.label
+                                        }
+                                    )
+                                }
+                        ) {
+                            if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
+                                Image(
+                                    bitmap = albumBitmap.asImageBitmap(),
+                                    contentDescription = "Album artwork backdrop",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().alpha(0.22f)
+                                )
+                            }
+
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                renderVisualizerFrame(
+                                    frame = renderedFrame,
+                                    config = config,
+                                    phase = phase,
+                                    peaks = peaks,
+                                    albumPrimary = albumColors.first,
+                                    albumSecondary = albumColors.second
+                                )
+                            }
 
                             Column(
                                 modifier = Modifier.align(Alignment.Center),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                AnimatedVisibility(visible = volumeBannerPercent != null) {
+                                androidx.compose.animation.AnimatedVisibility(visible = volumeBannerPercent != null) {
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
                                         color = Color.Black.copy(alpha = 0.78f),
@@ -374,7 +342,7 @@ fun CarDashboardScreen(
                                         }
                                     }
                                 }
-                                AnimatedVisibility(visible = styleBannerTitle != null) {
+                                androidx.compose.animation.AnimatedVisibility(visible = styleBannerTitle != null) {
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
                                         color = Color.Black.copy(alpha = 0.78f),
@@ -388,56 +356,61 @@ fun CarDashboardScreen(
                                         )
                                     }
                                 }
+                                androidx.compose.animation.AnimatedVisibility(visible = paletteBannerLabel != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color.Black.copy(alpha = 0.78f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                                            Text(
+                                                text = "Palette: ${paletteBannerLabel.orEmpty()}",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                        }
 
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showHud,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
                             CarAutoBottomDeck(
                                 isWide = isWide,
                                 config = config,
                                 playback = playback,
-                                activeProfile = activeProfile,
                                 currentDevice = currentDevice,
                                 activeSource = activeSource,
                                 albumBitmap = albumBitmap,
                                 currentLyric = currentLyric,
-                                onSetIntensity = onSetIntensity,
+                                showIntensityBar = showIntensityBar,
+                                onShowIntensity = { intensityInteractionTick++ },
+                                onSetIntensity = { value ->
+                                    intensityInteractionTick++
+                                    onSetIntensity(value)
+                                },
                                 onPrevTrack = onPrevTrack,
                                 onTogglePlayPause = onTogglePlayPause,
                                 onNextTrack = onNextTrack,
-                                onCycleEqProfile = onCycleEqProfile,
                                 onNavigateVisualizerStyles = onNavigateVisualizerStyles,
-                                onNavigateEqualizer = onNavigateEqualizer,
                                 onNavigateLyrics = onNavigateLyrics,
                                 onNavigateSettings = onNavigateSettings,
-                                modifier = Modifier.align(Alignment.BottomCenter)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }
                     }
                 }
             }
         }
-    }
-
-    if (showInputDialog) {
-        CarInputSourceDialog(
-            activeSource = activeSource,
-            onSelect = { src ->
-                showInputDialog = false
-                when (src) {
-                    AudioInputSource.PLAYBACK_CAPTURE -> launchInternalCaptureFlow()
-                    AudioInputSource.MICROPHONE,
-                    AudioInputSource.EXTERNAL_SESSION -> {
-                        onSelectInputSource(src)
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    }
-                    AudioInputSource.LOCAL_FILE -> {
-                        onSelectInputSource(src)
-                        localAudioPicker.launch(arrayOf("audio/*"))
-                    }
-                }
-            },
-            onDismiss = { showInputDialog = false }
-        )
     }
 }

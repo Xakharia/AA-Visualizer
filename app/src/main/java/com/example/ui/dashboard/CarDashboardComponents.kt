@@ -1,10 +1,11 @@
 package com.example.ui.dashboard
 
 import android.graphics.Bitmap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,19 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Input
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -34,18 +30,13 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -59,7 +50,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AudioInputSource
-import com.example.model.EqProfile
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
@@ -68,141 +58,82 @@ import java.util.Locale
 
 @Composable
 internal fun CarAutoTopBar(
-    clockText: String,
     config: VisualizerConfig,
-    playback: PlaybackMetadata,
-    activeSource: AudioInputSource,
-    hasActiveProjection: Boolean,
-    notificationAccessGranted: Boolean,
-    activeSessions: List<PlaybackMetadata>,
     isFullscreen: Boolean,
     onToggleFavorite: (Int) -> Unit,
     onSetFavoritesOnly: (Boolean) -> Unit,
-    onOpenInputDialog: () -> Unit,
     onToggleFullscreen: () -> Unit,
-    onLaunchCaptureAuth: () -> Unit,
-    onOpenNotificationAccess: () -> Unit,
-    onSelectMediaApp: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isCurrentFav = config.styleIndex in config.favoriteStyleIndices
 
-    Column(
+    Row(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.6f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
-                    ) {
-                        Text(
-                            text = if (config.showClockOverlay) "$clockText • ${config.activeStyle.title}"
-                            else config.activeStyle.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(
-                            onClick = { onToggleFavorite(config.styleIndex) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(34.dp)
-                                .testTag("auto_favorite_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (isCurrentFav) Icons.Default.Star else Icons.Default.StarBorder,
-                                contentDescription = "Favorite current visualizer",
-                                tint = if (isCurrentFav) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.8f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+            Surface(
+                onClick = { onSetFavoritesOnly(!config.favoritesOnlyMode) },
+                shape = CircleShape,
+                color = if (config.favoritesOnlyMode) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                } else {
+                    Color.Black.copy(alpha = 0.55f)
+                },
+                border = BorderStroke(
+                    width = if (config.favoritesOnlyMode) 1.5.dp else 1.dp,
+                    color = if (config.favoritesOnlyMode) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.White.copy(alpha = 0.2f)
                     }
-                }
-
-                FilterChip(
-                    selected = config.favoritesOnlyMode,
-                    onClick = { onSetFavoritesOnly(!config.favoritesOnlyMode) },
-                    label = { Text("Favs (${config.favoriteStyleIndices.size})", fontSize = 11.sp) },
-                    modifier = Modifier.testTag("auto_favorites_only_chip")
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("auto_favorites_only_chip")
             ) {
-                OutlinedButton(
-                    onClick = onOpenInputDialog,
-                    modifier = Modifier
-                        .height(40.dp)
-                        .testTag("change_input_button")
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Input, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(" Input", fontSize = 12.sp)
-                }
-                IconButton(
-                    onClick = onToggleFullscreen,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                        .testTag("car_fullscreen_toggle")
-                ) {
-                    Icon(
-                        if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                        contentDescription = "Toggle car presets and navigation bar",
-                        tint = Color.White
+                    Text(
+                        text = "\uD83C\uDF1F",
+                        fontSize = 20.sp
                     )
                 }
+            }
+
+            IconButton(
+                onClick = { onToggleFavorite(config.styleIndex) },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    .testTag("auto_favorite_toggle")
+            ) {
+                Icon(
+                    imageVector = if (isCurrentFav) Icons.Default.Star else Icons.Default.StarBorder,
+                    contentDescription = "Favorite current visualizer",
+                    tint = if (isCurrentFav) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.85f)
+                )
             }
         }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (activeSource == AudioInputSource.PLAYBACK_CAPTURE && !hasActiveProjection) {
-                item {
-                    Button(
-                        onClick = onLaunchCaptureAuth,
-                        modifier = Modifier.height(36.dp).testTag("authorize_capture_button")
-                    ) {
-                        Text("Authorize Internal Audio", fontSize = 12.sp)
-                    }
-                }
-            }
-            if (!notificationAccessGranted) {
-                item {
-                    OutlinedButton(
-                        onClick = onOpenNotificationAccess,
-                        modifier = Modifier.height(36.dp)
-                    ) {
-                        Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Text(" Enable Media Tags", fontSize = 12.sp)
-                    }
-                }
-            }
-            if (activeSessions.size > 1) {
-                items(activeSessions, key = { it.packageName }) { session ->
-                    FilterChip(
-                        selected = session.packageName == playback.packageName,
-                        onClick = { onSelectMediaApp(session.packageName) },
-                        label = { Text("${session.appLabel}: ${session.title}", maxLines = 1) }
-                    )
-                }
-            }
+        IconButton(
+            onClick = onToggleFullscreen,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                .testTag("car_fullscreen_toggle")
+        ) {
+            Icon(
+                if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                contentDescription = "Toggle car presets and navigation bar",
+                tint = Color.White
+            )
         }
     }
 }
@@ -212,18 +143,17 @@ internal fun CarAutoBottomDeck(
     isWide: Boolean,
     config: VisualizerConfig,
     playback: PlaybackMetadata,
-    activeProfile: EqProfile,
     currentDevice: OutputDeviceType,
     activeSource: AudioInputSource,
     albumBitmap: Bitmap?,
     currentLyric: String?,
+    showIntensityBar: Boolean,
+    onShowIntensity: () -> Unit,
     onSetIntensity: (Float) -> Unit,
     onPrevTrack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
-    onCycleEqProfile: () -> Unit,
     onNavigateVisualizerStyles: () -> Unit,
-    onNavigateEqualizer: () -> Unit,
     onNavigateLyrics: () -> Unit,
     onNavigateSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -249,32 +179,38 @@ internal fun CarAutoBottomDeck(
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Color.Black.copy(alpha = 0.56f)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showIntensityBar,
+            enter = fadeIn(),
+            exit = fadeOut()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Black.copy(alpha = 0.56f)
             ) {
-                Text(
-                    text = "Intensity",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.85f)
-                )
-                Slider(
-                    value = config.intensity,
-                    onValueChange = onSetIntensity,
-                    valueRange = 0.3f..2.0f,
-                    modifier = Modifier.weight(1f).testTag("auto_intensity_slider")
-                )
-                Text(
-                    text = "${(config.intensity * 100).toInt()}%",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Intensity",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                    Slider(
+                        value = config.intensity,
+                        onValueChange = onSetIntensity,
+                        valueRange = 0.3f..2.0f,
+                        modifier = Modifier.weight(1f).testTag("auto_intensity_slider")
+                    )
+                    Text(
+                        text = "${(config.intensity * 100).toInt()}%",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 
@@ -292,7 +228,7 @@ internal fun CarAutoBottomDeck(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    AlbumThumb(albumBitmap, sizeDp = if (isWide) 60 else 64)
+                    AlbumThumb(albumBitmap, sizeDp = if (isWide) 56 else 64)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "${playback.appLabel} • ${playback.status.label} • ${currentDevice.shortLabel}",
@@ -346,18 +282,41 @@ internal fun CarAutoBottomDeck(
                     if (!isWide) {
                         CarTransportRow(playback.isPlaying, onPrevTrack, onTogglePlayPause, onNextTrack)
                     } else {
-                        OutlinedButton(onClick = onCycleEqProfile, modifier = Modifier.height(42.dp)) {
-                            Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(" ${activeProfile.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Surface(
+                            onClick = onShowIntensity,
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("show_intensity_button")
+                        ) {
+                            Text(
+                                text = "Intensity ${(config.intensity * 100).toInt()}%",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!isWide) {
+                            Surface(
+                                onClick = onShowIntensity,
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.1f),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("show_intensity_button")
+                            ) {
+                                Text(
+                                    text = "${(config.intensity * 100).toInt()}%",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                         IconButton(onClick = onNavigateVisualizerStyles, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_visualizer")) {
                             Icon(Icons.Default.GraphicEq, contentDescription = "24 Visualizers & Favorites", tint = Color.White)
-                        }
-                        IconButton(onClick = onNavigateEqualizer, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_equalizer")) {
-                            Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = Color.White)
                         }
                         IconButton(onClick = onNavigateLyrics, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_lyrics")) {
                             Icon(Icons.Default.Lyrics, contentDescription = "Synced Lyrics", tint = Color.White)
@@ -370,41 +329,6 @@ internal fun CarAutoBottomDeck(
             }
         }
     }
-}
-
-@Composable
-internal fun CarInputSourceDialog(
-    activeSource: AudioInputSource,
-    onSelect: (AudioInputSource) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Select Audio Input Source") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AudioInputSource.entries.forEach { src ->
-                    val selected = src == activeSource
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(src) }
-                            .testTag("dialog_input_${src.name}")
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(src.label, style = MaterialTheme.typography.titleSmall)
-                            Text(src.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
 }
 
 @Composable

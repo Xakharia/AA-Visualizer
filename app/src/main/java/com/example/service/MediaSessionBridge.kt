@@ -22,8 +22,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 object MediaSessionBridge {
+    private const val MAX_ARTWORK_DIMENSION_PX = 512
+
     private val _externalPlayback = MutableStateFlow<PlaybackMetadata?>(null)
     val externalPlayback: StateFlow<PlaybackMetadata?> = _externalPlayback.asStateFlow()
 
@@ -127,7 +131,7 @@ object MediaSessionBridge {
             extras.getParcelable<Bitmap>(Notification.EXTRA_LARGE_ICON)
         }.getOrNull()
 
-        val artBytes = largeBmp?.let { encodeHighResBitmap(it) }
+        val artBytes = largeBmp?.let { encodeCarSafeBitmap(it) }
         val meta = PlaybackMetadata(
             packageName = sbn.packageName,
             appLabel = resolveAppLabel(context, sbn.packageName),
@@ -205,16 +209,7 @@ object MediaSessionBridge {
         val meta = controller.metadata
         val pb = controller.playbackState
 
-        val status = when (pb?.state) {
-            PlaybackState.STATE_PLAYING,
-            PlaybackState.STATE_FAST_FORWARDING,
-            PlaybackState.STATE_REWINDING -> PlaybackStatus.PLAYING
-            PlaybackState.STATE_PAUSED,
-            PlaybackState.STATE_BUFFERING -> PlaybackStatus.PAUSED
-            PlaybackState.STATE_STOPPED,
-            PlaybackState.STATE_NONE -> PlaybackStatus.STOPPED
-            else -> PlaybackStatus.IDLE
-        }
+        val status = mapPlaybackState(pb?.state)
         val isPlaying = status == PlaybackStatus.PLAYING
         val pos = computeLivePosition(pb)
 
@@ -254,9 +249,20 @@ object MediaSessionBridge {
             status = status,
             audioSessionId = _externalSessionId.value,
             artworkUri = artUriStr,
-            artworkBytes = highResBmp?.let { encodeHighResBitmap(it) } ?: notificationFallbacks[pkg]?.artworkBytes,
+            artworkBytes = highResBmp?.let { encodeCarSafeBitmap(it) } ?: notificationFallbacks[pkg]?.artworkBytes,
             updatedAtMs = System.currentTimeMillis()
         )
+    }
+
+    internal fun mapPlaybackState(state: Int?): PlaybackStatus = when (state) {
+        PlaybackState.STATE_PLAYING,
+        PlaybackState.STATE_FAST_FORWARDING,
+        PlaybackState.STATE_REWINDING -> PlaybackStatus.PLAYING
+        PlaybackState.STATE_PAUSED,
+        PlaybackState.STATE_BUFFERING -> PlaybackStatus.PAUSED
+        PlaybackState.STATE_STOPPED,
+        PlaybackState.STATE_NONE -> PlaybackStatus.STOPPED
+        else -> PlaybackStatus.IDLE
     }
 
     private fun resolveAppLabel(context: Context, pkg: String): String {
@@ -276,11 +282,21 @@ object MediaSessionBridge {
         }.getOrNull()
     }
 
-    private fun encodeHighResBitmap(bmp: Bitmap): ByteArray {
+    internal fun encodeCarSafeBitmap(bmp: Bitmap): ByteArray {
+        val scaled = scaleDownIfNeeded(bmp, MAX_ARTWORK_DIMENSION_PX)
         return ByteArrayOutputStream().use { out ->
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            scaled.compress(Bitmap.CompressFormat.PNG, 95, out)
             out.toByteArray()
         }
+    }
+
+    private fun scaleDownIfNeeded(bmp: Bitmap, maxDim: Int): Bitmap {
+        val longest = max(bmp.width, bmp.height)
+        if (longest <= maxDim || bmp.width <= 0 || bmp.height <= 0) return bmp
+        val ratio = maxDim.toFloat() / longest.toFloat()
+        val w = (bmp.width * ratio).roundToInt().coerceAtLeast(1)
+        val h = (bmp.height * ratio).roundToInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bmp, w, h, true)
     }
 
     private fun computeLivePosition(pb: PlaybackState?): Long {

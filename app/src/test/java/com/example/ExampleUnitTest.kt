@@ -1,13 +1,15 @@
 package com.example
 
+import android.media.session.PlaybackState
 import com.example.audio.FftProcessor
 import com.example.data.remote.LrcParser
+import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AudioInputSource
-import com.example.model.EQ_BANDS_10
-import com.example.model.PredefinedProfiles
-import com.example.model.ProfileCategory
+import com.example.model.PlaybackStatus
+import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.service.MediaSessionBridge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,18 +17,6 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 class ExampleUnitTest {
-
-    @Test
-    fun predefinedProfilesCountAndBandsAreValid() {
-        val all = PredefinedProfiles.all
-        assertEquals(34, all.size)
-        assertEquals(22, all.count { it.category == ProfileCategory.MUSIC })
-        assertEquals(6, all.count { it.category == ProfileCategory.PODCAST })
-        assertEquals(6, all.count { it.category == ProfileCategory.MOVIE })
-        assertEquals(10, EQ_BANDS_10.size)
-        assertEquals(16000, EQ_BANDS_10.last().centerFreqHz)
-        assertTrue(all.all { it.bandsDb.size == 10 })
-    }
 
     @Test
     fun visualizerCollectionHas24UniqueStylesAndFavoritesFilteringWorks() {
@@ -42,6 +32,25 @@ class ExampleUnitTest {
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
         assertEquals(24, cfgEmptyFavFallback.displayableStyles().size)
+    }
+
+    @Test
+    fun fpsOptionsAndColorSchemesAreValid() {
+        assertEquals(listOf(15, 25, 30, 60), ALLOWED_FPS_OPTIONS)
+        assertEquals(60, VisualizerConfig().targetFps)
+        assertTrue(VisualizerColorScheme.entries.size >= 2)
+    }
+
+    @Test
+    fun mediaSessionPlaybackStatesMapAccurately() {
+        assertEquals(PlaybackStatus.PLAYING, MediaSessionBridge.mapPlaybackState(PlaybackState.STATE_PLAYING))
+        assertEquals(PlaybackStatus.PLAYING, MediaSessionBridge.mapPlaybackState(PlaybackState.STATE_FAST_FORWARDING))
+        assertEquals(PlaybackStatus.PLAYING, MediaSessionBridge.mapPlaybackState(PlaybackState.STATE_REWINDING))
+        assertEquals(PlaybackStatus.PAUSED, MediaSessionBridge.mapPlaybackState(PlaybackState.STATE_PAUSED))
+        assertEquals(PlaybackStatus.PAUSED, MediaSessionBridge.mapPlaybackState(PlaybackState.STATE_BUFFERING))
+        assertEquals(PlaybackStatus.STOPPED, MediaSessionBridge.mapPlaybackState(PlaybackState.STATE_STOPPED))
+        assertEquals(PlaybackStatus.STOPPED, MediaSessionBridge.mapPlaybackState(PlaybackState.STATE_NONE))
+        assertEquals(PlaybackStatus.IDLE, MediaSessionBridge.mapPlaybackState(null))
     }
 
     @Test

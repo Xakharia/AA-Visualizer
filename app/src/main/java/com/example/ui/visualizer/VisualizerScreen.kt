@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,12 +63,14 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -113,10 +116,13 @@ fun VisualizerScreen(
     onToggleFavorite: (Int) -> Unit,
     onSetFavoritesOnly: (Boolean) -> Unit,
     onCycleVisualizer: (Int) -> Unit,
+    onCycleColorScheme: () -> VisualizerColorScheme,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var phase by remember { mutableFloatStateOf(0f) }
+    var renderedFrame by remember { mutableStateOf(frame) }
+    val latestFrame by rememberUpdatedState(frame)
     val peaks = remember { FloatArray(64) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<VisualizerCategory?>(null) }
@@ -126,10 +132,18 @@ fun VisualizerScreen(
         onResult = { uri -> uri?.let(onPickLocalFile) }
     )
 
-    LaunchedEffect(config.animationSpeed) {
+    LaunchedEffect(config.animationSpeed, config.targetFps) {
+        val fps = config.targetFps.coerceIn(15, 60)
+        val intervalNs = 1_000_000_000L / fps
+        var lastTickNs = 0L
         while (true) {
-            withFrameNanos {
-                phase += 0.016f * config.animationSpeed
+            withFrameNanos { nowNs ->
+                if (lastTickNs == 0L || nowNs - lastTickNs >= intervalNs) {
+                    val dtSec = if (lastTickNs == 0L) (1f / fps) else ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                    lastTickNs = nowNs
+                    phase += dtSec * config.animationSpeed
+                    renderedFrame = latestFrame
+                }
             }
         }
     }
@@ -137,7 +151,7 @@ fun VisualizerScreen(
     if (isFullscreen) {
         BackHandler { onToggleFullscreen() }
         FullscreenVisualizerStage(
-            frame = frame,
+            frame = renderedFrame,
             config = config,
             playback = playback,
             lyricsState = lyricsState,
@@ -147,7 +161,8 @@ fun VisualizerScreen(
             peaks = peaks,
             onExitFullscreen = onToggleFullscreen,
             onTogglePlayPause = onTogglePlayPause,
-            onCycleVisualizer = onCycleVisualizer
+            onCycleVisualizer = onCycleVisualizer,
+            onCycleColorScheme = onCycleColorScheme
         )
         return
     }
@@ -173,7 +188,7 @@ fun VisualizerScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 VisualizerStageCard(
-                    frame = frame,
+                    frame = renderedFrame,
                     config = config,
                     playback = playback,
                     albumBitmap = albumBitmap,
@@ -184,6 +199,7 @@ fun VisualizerScreen(
                     onToggleFullscreen = onToggleFullscreen,
                     onOpenCustomize = { showCustomizeSheet = true },
                     onCycleVisualizer = onCycleVisualizer,
+                    onCycleColorScheme = onCycleColorScheme,
                     modifier = Modifier
                         .weight(1.3f)
                         .fillMaxHeight()
@@ -225,7 +241,7 @@ fun VisualizerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 VisualizerStageCard(
-                    frame = frame,
+                    frame = renderedFrame,
                     config = config,
                     playback = playback,
                     albumBitmap = albumBitmap,
@@ -236,6 +252,7 @@ fun VisualizerScreen(
                     onToggleFullscreen = onToggleFullscreen,
                     onOpenCustomize = { showCustomizeSheet = true },
                     onCycleVisualizer = onCycleVisualizer,
+                    onCycleColorScheme = onCycleColorScheme,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(270.dp)
@@ -289,22 +306,27 @@ private fun VisualizerStageCard(
     onToggleFullscreen: () -> Unit,
     onOpenCustomize: () -> Unit,
     onCycleVisualizer: (Int) -> Unit,
+    onCycleColorScheme: () -> VisualizerColorScheme,
     modifier: Modifier = Modifier
 ) {
     val bgColor = if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex)
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
     Surface(
-        modifier = modifier.pointerInput(Unit) {
-            detectHorizontalDragGestures(
-                onDragStart = { dragAccumulator = 0f },
-                onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
-                onDragEnd = {
-                    if (dragAccumulator > 64f) onCycleVisualizer(-1)
-                    else if (dragAccumulator < -64f) onCycleVisualizer(1)
-                    dragAccumulator = 0f
-                }
-            )
-        },
+        modifier = modifier
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccumulator = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
+                    onDragEnd = {
+                        if (dragAccumulator > 64f) onCycleVisualizer(-1)
+                        else if (dragAccumulator < -64f) onCycleVisualizer(1)
+                        dragAccumulator = 0f
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = { onCycleColorScheme() })
+            },
         shape = RoundedCornerShape(24.dp),
         color = bgColor,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
@@ -752,7 +774,8 @@ private fun FullscreenVisualizerStage(
     peaks: FloatArray,
     onExitFullscreen: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onCycleVisualizer: (Int) -> Unit
+    onCycleVisualizer: (Int) -> Unit,
+    onCycleColorScheme: () -> VisualizerColorScheme
 ) {
     var showHud by remember { mutableStateOf(true) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -766,89 +789,108 @@ private fun FullscreenVisualizerStage(
     val clockStr = remember(nowMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
     val activeLyric = lyricsState.lyrics?.lines?.getOrNull(lyricsState.activeLineIndex)?.text
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex))
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragAccum = 0f },
-                    onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
-                    onDragEnd = {
-                        if (dragAccum > 64f) onCycleVisualizer(-1)
-                        else if (dragAccum < -64f) onCycleVisualizer(1)
-                        dragAccum = 0f
+    ) {
+        AnimatedVisibility(visible = showHud) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                    ) {
+                        Icon(
+                            if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play or pause",
+                            tint = Color.White
+                        )
                     }
+                    IconButton(
+                        onClick = onExitFullscreen,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                            .testTag("exit_fullscreen_button")
+                    ) {
+                        Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragAccum = 0f },
+                        onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                        onDragEnd = {
+                            if (dragAccum > 64f) onCycleVisualizer(-1)
+                            else if (dragAccum < -64f) onCycleVisualizer(1)
+                            dragAccum = 0f
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { showHud = !showHud },
+                        onDoubleTap = { onCycleColorScheme() }
+                    )
+                }
+        ) {
+            if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
+                Image(
+                    bitmap = albumBitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(0.18f)
                 )
             }
-            .clickable { showHud = !showHud }
-    ) {
-        if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
-            Image(
-                bitmap = albumBitmap.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().alpha(0.18f)
-            )
-        }
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            renderVisualizerFrame(frame, config, phase, peaks, albumColors.first, albumColors.second)
-        }
-
-        AnimatedVisibility(
-            visible = showHud,
-            modifier = Modifier.align(Alignment.TopEnd).padding(20.dp)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                ) {
-                    Icon(
-                        if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play or pause",
-                        tint = Color.White
-                    )
-                }
-                IconButton(
-                    onClick = onExitFullscreen,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                        .testTag("exit_fullscreen_button")
-                ) {
-                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
-                }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                renderVisualizerFrame(frame, config, phase, peaks, albumColors.first, albumColors.second)
             }
         }
 
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (config.showClockOverlay) {
-                Text(clockStr, fontFamily = JetBrainsMonoFontFamily, fontSize = 28.sp, color = Color.White.copy(alpha = 0.9f))
-            }
-            if (config.showTrackOverlay) {
-                Text(playback.title, style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                Text(playback.artist, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.78f))
-            }
-            if (config.showLyricsOverlay && !activeLyric.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
-                    modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                ) {
-                    Text(
-                        text = activeLyric,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
+        AnimatedVisibility(visible = showHud) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (config.showClockOverlay) {
+                    Text(clockStr, fontFamily = JetBrainsMonoFontFamily, fontSize = 24.sp, color = Color.White.copy(alpha = 0.9f))
+                }
+                if (config.showTrackOverlay) {
+                    Text(playback.title, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                    Text(playback.artist, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.78f))
+                }
+                if (config.showLyricsOverlay && !activeLyric.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    ) {
+                        Text(
+                            text = activeLyric,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }

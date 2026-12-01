@@ -48,6 +48,7 @@ class VisualizerWallpaperService : WallpaperService() {
             renderJob = scope.launch {
                 val app = applicationContext as? AAVisualizerApp
                 while (isActive) {
+                    val fps = (app?.container?.targetFps ?: 60).coerceIn(15, 60)
                     val holder = surfaceHolder
                     val canvas: Canvas? = runCatching { holder.lockCanvas() }.getOrNull()
                     if (canvas != null) {
@@ -57,8 +58,8 @@ class VisualizerWallpaperService : WallpaperService() {
                             runCatching { holder.unlockCanvasAndPost(canvas) }
                         }
                     }
-                    phase += 0.045f
-                    delay(24)
+                    phase += 1.5f / fps
+                    delay((1000L / fps).coerceAtLeast(16L))
                 }
             }
         }

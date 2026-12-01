@@ -7,18 +7,12 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [
-        EqProfileEntity::class,
-        DeviceRoutingEntity::class,
-        AppRoutingEntity::class,
         CachedLyricsEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun eqProfileDao(): EqProfileDao
-    abstract fun deviceRoutingDao(): DeviceRoutingDao
-    abstract fun appRoutingDao(): AppRoutingDao
     abstract fun cachedLyricsDao(): CachedLyricsDao
 
     companion object {

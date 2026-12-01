@@ -6,11 +6,19 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
+/**
+ * MediaSession connector service bridging third-party music players
+ * (Spotify, YouTube Music, Apple Music, Poweramp, etc.) into MediaSessionBridge
+ * for phone display and Android Auto CarAppService rendering.
+ */
 class MediaNotificationListenerService : NotificationListenerService() {
     private var sessionManager: MediaSessionManager? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val registeredControllers = mutableMapOf<String, Pair<MediaController, MediaController.Callback>>()
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
@@ -24,7 +32,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
             val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             sessionManager = mgr
             val comp = ComponentName(this, MediaNotificationListenerService::class.java)
-            mgr.addOnActiveSessionsChangedListener(sessionsListener, comp)
+            mgr.addOnActiveSessionsChangedListener(sessionsListener, comp, mainHandler)
             syncControllers(mgr.getActiveSessions(comp))
         }
     }
@@ -78,8 +86,21 @@ class MediaNotificationListenerService : NotificationListenerService() {
                             controller.packageName
                         )
                     }
+
+                    override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) {
+                        MediaSessionBridge.updateFromControllers(
+                            applicationContext,
+                            registeredControllers.values.map { it.first },
+                            controller.packageName
+                        )
+                    }
+
+                    override fun onSessionDestroyed() {
+                        registeredControllers.remove(controller.packageName)
+                        MediaSessionBridge.pollActiveSessions(applicationContext)
+                    }
                 }
-                controller.registerCallback(cb)
+                controller.registerCallback(cb, mainHandler)
                 registeredControllers[controller.packageName] = controller to cb
             }
         }

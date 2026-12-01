@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Tune
@@ -41,7 +40,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.service.AudioMonitorService
 import com.example.ui.dashboard.CarDashboardScreen
-import com.example.ui.equalizer.EqualizerScreen
 import com.example.ui.lyrics.LyricsScreen
 import com.example.ui.settings.SettingsAndToolsScreen
 import com.example.ui.theme.AAVisualizerTheme
@@ -49,7 +47,6 @@ import com.example.ui.visualizer.VisualizerScreen
 import com.example.viewmodel.MainViewModel
 
 const val ROUTE_VISUALIZER = "visualizer"
-const val ROUTE_EQUALIZER = "equalizer"
 const val ROUTE_LYRICS = "lyrics"
 const val ROUTE_CAR_DASHBOARD = "car_dashboard"
 const val ROUTE_SETTINGS = "settings"
@@ -63,7 +60,6 @@ private data class NavTab(
 private val APP_TABS = listOf(
     NavTab(ROUTE_CAR_DASHBOARD, "Auto", Icons.Default.DirectionsCar),
     NavTab(ROUTE_VISUALIZER, "Styles", Icons.Default.GraphicEq),
-    NavTab(ROUTE_EQUALIZER, "Equalizer", Icons.Default.Equalizer),
     NavTab(ROUTE_LYRICS, "Lyrics", Icons.Default.Lyrics),
     NavTab(ROUTE_SETTINGS, "Engine", Icons.Default.Tune)
 )
@@ -127,22 +123,12 @@ fun AAVisualizerRoot(
     val frame by viewModel.analysisFrame.collectAsStateWithLifecycle()
     val config by viewModel.visualizerConfig.collectAsStateWithLifecycle()
     val playback by viewModel.currentPlayback.collectAsStateWithLifecycle()
-    val activeSessions by viewModel.activeMediaSessions.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val albumBitmap by viewModel.albumBitmap.collectAsStateWithLifecycle()
     val albumColors by viewModel.albumAccentColors.collectAsStateWithLifecycle()
     val activeSource by viewModel.activeInputSource.collectAsStateWithLifecycle()
     val engineStatus by viewModel.engineStatus.collectAsStateWithLifecycle()
-    val hasActiveProjection by viewModel.hasActiveProjection.collectAsStateWithLifecycle()
-    val dspStatus by viewModel.dspStatus.collectAsStateWithLifecycle()
-    val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
-    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
-    val eqEnabled by viewModel.eqEnabled.collectAsStateWithLifecycle()
     val currentDevice by viewModel.currentDevice.collectAsStateWithLifecycle()
-    val deviceDetailName by viewModel.deviceDetailName.collectAsStateWithLifecycle()
-    val deviceRoutings by viewModel.deviceRoutings.collectAsStateWithLifecycle()
-    val appRoutings by viewModel.appRoutings.collectAsStateWithLifecycle()
-    val autoEqSwitchEnabled by viewModel.autoEqSwitchEnabled.collectAsStateWithLifecycle()
     val autoLyricsEnabled by viewModel.autoLyricsEnabled.collectAsStateWithLifecycle()
     val notificationAccessGranted by viewModel.notificationAccessGranted.collectAsStateWithLifecycle()
     val mediaVolumePercent by viewModel.mediaVolumePercent.collectAsStateWithLifecycle()
@@ -212,12 +198,8 @@ fun AAVisualizerRoot(
                             frame = frame,
                             config = config,
                             playback = playback,
-                            activeSessions = activeSessions,
-                            activeProfile = activeProfile,
                             currentDevice = currentDevice,
                             activeSource = activeSource,
-                            hasActiveProjection = hasActiveProjection,
-                            notificationAccessGranted = notificationAccessGranted,
                             mediaVolumePercent = mediaVolumePercent,
                             lyricsState = lyricsState,
                             albumBitmap = albumBitmap,
@@ -227,18 +209,13 @@ fun AAVisualizerRoot(
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onNextTrack = viewModel::nextTrack,
                             onPrevTrack = viewModel::prevTrack,
-                            onSelectMediaApp = viewModel::selectMediaApp,
-                            onCycleEqProfile = viewModel::cycleNextProfile,
                             onCycleVisualizer = viewModel::cycleVisualizer,
+                            onCycleColorScheme = viewModel::cycleColorScheme,
                             onToggleFavorite = viewModel::toggleFavoriteStyle,
                             onSetFavoritesOnly = viewModel::setFavoritesOnlyMode,
                             onSetIntensity = viewModel::setVisualizerIntensity,
                             onAdjustVolume = viewModel::adjustMediaVolume,
-                            onSelectInputSource = viewModel::switchInputSource,
-                            onPickLocalFile = viewModel::playLocalAudioUri,
-                            onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
                             onUpdateConfig = viewModel::updateVisualizerConfig,
-                            onNavigateEqualizer = { navigateTab(ROUTE_EQUALIZER) },
                             onNavigateVisualizerStyles = { navigateTab(ROUTE_VISUALIZER) },
                             onNavigateLyrics = { navigateTab(ROUTE_LYRICS) },
                             onNavigateSettings = { navigateTab(ROUTE_SETTINGS) }
@@ -264,39 +241,8 @@ fun AAVisualizerRoot(
                             onToggleFavorite = viewModel::toggleFavoriteStyle,
                             onSetFavoritesOnly = viewModel::setFavoritesOnlyMode,
                             onCycleVisualizer = viewModel::cycleVisualizer,
+                            onCycleColorScheme = viewModel::cycleColorScheme,
                             onUpdateConfig = viewModel::updateVisualizerConfig
-                        )
-                    }
-                    composable(ROUTE_EQUALIZER) {
-                        EqualizerScreen(
-                            activeProfile = activeProfile,
-                            profiles = profiles,
-                            eqEnabled = eqEnabled,
-                            dspStatus = dspStatus,
-                            currentDevice = currentDevice,
-                            deviceDetailName = deviceDetailName,
-                            deviceRoutings = deviceRoutings,
-                            appRoutings = appRoutings,
-                            autoEqSwitchEnabled = autoEqSwitchEnabled,
-                            onToggleEq = viewModel::toggleEqEnabled,
-                            onSelectProfile = viewModel::selectProfile,
-                            onBandChange = viewModel::updateBand,
-                            onBassBoostChange = viewModel::updateBassBoost,
-                            onTrebleChange = viewModel::updateTreble,
-                            onMasterGainChange = viewModel::updateMasterGain,
-                            onBalanceChange = viewModel::updateBalance,
-                            onToggleAgc = viewModel::toggleAgc,
-                            onToggleSmartBass = viewModel::toggleSmartBass,
-                            onToggleLimiter = viewModel::toggleLimiter,
-                            onCreateCustom = { name -> viewModel.createCustomProfile(name) },
-                            onDuplicate = viewModel::duplicateProfile,
-                            onRename = viewModel::renameProfile,
-                            onMoveOrder = viewModel::moveProfileOrder,
-                            onDeleteCustom = viewModel::deleteCustomProfile,
-                            onSetAutoEqSwitch = viewModel::setAutoEqSwitch,
-                            onSetDeviceRouting = viewModel::setDeviceRouting,
-                            onSetAppRouting = viewModel::setAppRouting,
-                            onDeleteAppRouting = viewModel::deleteAppRouting
                         )
                     }
                     composable(ROUTE_LYRICS) {
@@ -322,6 +268,7 @@ fun AAVisualizerRoot(
                             onSelectInputSource = viewModel::switchInputSource,
                             onPickLocalFile = viewModel::playLocalAudioUri,
                             onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
+                            onSetTargetFps = viewModel::setTargetFps,
                             onUpdateConfig = viewModel::updateVisualizerConfig
                         )
                     }

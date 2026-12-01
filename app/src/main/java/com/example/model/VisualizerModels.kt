@@ -74,6 +74,8 @@ enum class CarScreenPreset(
     AA_PORTRAIT("AA Portrait Split (720×1080)", 720f / 1080f, "2:3 Portrait")
 }
 
+val ALLOWED_FPS_OPTIONS = listOf(15, 25, 30, 60)
+
 @Immutable
 data class VisualizerConfig(
     val styleIndex: Int = 0,
@@ -85,6 +87,7 @@ data class VisualizerConfig(
     val sensitivity: Float = 1.1f,
     val frequencyTilt: Float = 0.0f,
     val animationSpeed: Float = 1.0f,
+    val targetFps: Int = 60,
     val brightness: Float = 1.0f,
     val transparency: Float = 0.9f,
     val showTrackOverlay: Boolean = true,

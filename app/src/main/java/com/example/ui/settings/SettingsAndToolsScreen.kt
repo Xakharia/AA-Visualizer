@@ -54,7 +54,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -66,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.integration.VisualizerWallpaperService
+import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AppThemeStyle
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
@@ -92,6 +95,7 @@ fun SettingsAndToolsScreen(
     onSelectInputSource: (AudioInputSource) -> Unit,
     onPickLocalFile: (Uri) -> Unit,
     onMediaProjectionResult: (Int, Intent) -> Unit,
+    onSetTargetFps: (Int) -> Unit,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -247,6 +251,48 @@ fun SettingsAndToolsScreen(
             }
         }
 
+        // Display Frame Rate
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Display Frame Rate", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "${config.targetFps} FPS",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    "Lower frame rates reduce battery and GPU usage while higher rates provide smoother motion.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ALLOWED_FPS_OPTIONS.forEach { fps ->
+                        FilterChip(
+                            selected = config.targetFps == fps,
+                            onClick = { onSetTargetFps(fps) },
+                            label = { Text("$fps FPS") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("fps_option_$fps")
+                        )
+                    }
+                }
+            }
+        }
+
         // Personalization & Theme Styles
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -335,21 +381,9 @@ fun SettingsAndToolsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                    Text(
-                        "Add the AA Visualizer Home Widget from your launcher's widget picker for 1-tap EQ cycling.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
                     Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
-                        "Android Auto CarAppService exposes Track/Lyric info & EQ profile switching via templated Car UI; full 60 FPS visualizers run on the Car Dashboard phone display.",
+                        "Android Auto CarAppService displays Album Art, Track Metadata, Playback State & Synced Lyrics via templated Car UI; full visualizer modes run on the Car Dashboard display.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -368,12 +402,24 @@ private fun ScreensaverPreviewOverlay(
     onDismiss: () -> Unit
 ) {
     var phase by remember { mutableFloatStateOf(0f) }
+    var renderedFrame by remember { mutableStateOf(frame) }
+    val latestFrame by rememberUpdatedState(frame)
     val peaks = remember { FloatArray(64) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(config.animationSpeed) {
+    LaunchedEffect(config.animationSpeed, config.targetFps) {
+        val fps = config.targetFps.coerceIn(15, 60)
+        val intervalNs = 1_000_000_000L / fps
+        var lastTickNs = 0L
         while (true) {
-            withFrameNanos { phase += 0.016f * config.animationSpeed }
+            withFrameNanos { nowNs ->
+                if (lastTickNs == 0L || nowNs - lastTickNs >= intervalNs) {
+                    val dtSec = if (lastTickNs == 0L) (1f / fps) else ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                    lastTickNs = nowNs
+                    phase += dtSec * config.animationSpeed
+                    renderedFrame = latestFrame
+                }
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -393,7 +439,7 @@ private fun ScreensaverPreviewOverlay(
             .clickable { onDismiss() }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            renderVisualizerFrame(frame, oledCfg, phase, peaks)
+            renderVisualizerFrame(renderedFrame, oledCfg, phase, peaks)
         }
         Column(modifier = Modifier.align(Alignment.TopStart).padding(28.dp)) {
             Text(

@@ -1,6 +1,7 @@
 package com.example.auto
 
 import android.content.Intent
+import android.graphics.BitmapFactory
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
@@ -10,6 +11,7 @@ import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarColor
+import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Pane
@@ -17,10 +19,11 @@ import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.validation.HostValidator
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.example.AAVisualizerApp
-import com.example.model.ProfileCategory
+import com.example.service.MediaSessionBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,9 +33,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
- * Compliant Android Auto Car App Library Service (androidx.car.app).
- * Uses Car API Level 1-safe template builders, respects driving list-size limits,
- * and throttles invalidations to metadata/EQ/lyric line changes only.
+ * Android Auto Car App Library Service (androidx.car.app).
+ * Displays third-party player playback state, song metadata, album art, synced lyrics,
+ * and transport controls on the car's head unit via distraction-optimized templates.
  */
 class AAVisualizerCarAppService : CarAppService() {
     override fun createHostValidator(): HostValidator {
@@ -59,32 +62,37 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
     private data class DashboardSnapshot(
         val title: String,
         val artist: String,
+        val album: String,
         val appLabel: String,
         val statusLabel: String,
-        val profileId: Long,
-        val profileName: String,
-        val eqOn: Boolean,
+        val isPlaying: Boolean,
+        val artworkHash: Int,
+        val sessionCount: Int,
+        val accessGranted: Boolean,
         val lyric: String?
     )
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onCreate(owner: LifecycleOwner) {
+                MediaSessionBridge.pollActiveSessions(carContext)
                 scope.launch {
                     combine(
                         container.currentPlayback,
-                        container.activeProfile,
-                        container.eqEnabled,
-                        container.lyricsState
-                    ) { meta, profile, eqOn, lyrics ->
+                        container.lyricsState,
+                        MediaSessionBridge.activeSessionsList,
+                        MediaSessionBridge.notificationAccessGranted
+                    ) { meta, lyrics, sessions, accessGranted ->
                         DashboardSnapshot(
                             title = meta.title,
                             artist = meta.artist,
+                            album = meta.album,
                             appLabel = meta.appLabel,
                             statusLabel = meta.status.label,
-                            profileId = profile.id,
-                            profileName = profile.name,
-                            eqOn = eqOn,
+                            isPlaying = meta.isPlaying,
+                            artworkHash = meta.artworkBytes?.contentHashCode() ?: 0,
+                            sessionCount = sessions.size,
+                            accessGranted = accessGranted,
                             lyric = lyrics.lyrics?.lines?.getOrNull(lyrics.activeLineIndex)?.text
                         )
                     }
@@ -101,10 +109,12 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
         val meta = container.currentPlayback.value
-        val profile = container.activeProfile.value
-        val eqOn = container.eqEnabled.value
         val lyrics = container.lyricsState.value
         val currentLyric = lyrics.lyrics?.lines?.getOrNull(lyrics.activeLineIndex)?.text
+        val sessions = MediaSessionBridge.activeSessionsList.value
+        val accessGranted = MediaSessionBridge.notificationAccessGranted.value
+
+        val artworkIcon = buildArtworkCarIcon(meta.artworkBytes)
 
         val subtitle = buildString {
             if (meta.artist.isNotBlank()) append(meta.artist)
@@ -112,21 +122,23 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
                 if (isNotEmpty()) append(" • ")
                 append(meta.album)
             }
-        }.ifEmpty { "${meta.appLabel} • ${meta.status.label}" }
+        }.ifEmpty { meta.appLabel }
+
+        val trackRowBuilder = Row.Builder()
+            .setTitle(meta.title)
+            .addText(subtitle)
+            .addText("${meta.appLabel} • ${meta.status.label}")
+
+        if (artworkIcon != null && carContext.carAppApiLevel < 4) {
+            trackRowBuilder.setImage(artworkIcon, Row.IMAGE_TYPE_LARGE)
+        }
 
         val paneBuilder = Pane.Builder()
-            .addRow(
-                Row.Builder()
-                    .setTitle(meta.title)
-                    .addText("$subtitle (${meta.status.label})")
-                    .build()
-            )
-            .addRow(
-                Row.Builder()
-                    .setTitle("EQ: ${profile.name} (${if (eqOn) "Active" else "Bypassed"})")
-                    .addText("Bass ${profile.bassBoost / 10}% • Smart Bass ${if (profile.smartBassEnabled) "ON" else "OFF"}")
-                    .build()
-            )
+            .addRow(trackRowBuilder.build())
+
+        if (artworkIcon != null && carContext.carAppApiLevel >= 4) {
+            paneBuilder.setImage(artworkIcon)
+        }
 
         if (!currentLyric.isNullOrBlank()) {
             paneBuilder.addRow(
@@ -135,106 +147,112 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
                     .addText(currentLyric)
                     .build()
             )
+        } else if (!accessGranted) {
+            paneBuilder.addRow(
+                Row.Builder()
+                    .setTitle("Media Access Required")
+                    .addText("Enable Notification Access on your phone to mirror Spotify, YouTube Music, or Poweramp.")
+                    .build()
+            )
         }
 
         paneBuilder
             .addAction(
                 Action.Builder()
-                    .setTitle("Switch EQ Profile")
+                    .setTitle(if (meta.isPlaying) "Pause" else "Play")
                     .setBackgroundColor(CarColor.PRIMARY)
                     .setOnClickListener {
-                        screenManager.push(CarEqProfilesScreen(carContext))
+                        if (container.builtinPlayer.playbackState.value.status == com.example.model.PlaybackStatus.PLAYING &&
+                            meta.packageName == carContext.packageName
+                        ) {
+                            container.builtinPlayer.togglePlayPause()
+                        } else {
+                            MediaSessionBridge.togglePlayPause()
+                        }
+                        invalidate()
                     }
                     .build()
             )
             .addAction(
                 Action.Builder()
-                    .setTitle(if (eqOn) "Bypass EQ" else "Enable EQ")
+                    .setTitle("Next")
                     .setOnClickListener {
-                        scope.launch {
-                            container.repository.setEqEnabled(!eqOn)
-                            invalidate()
-                        }
+                        MediaSessionBridge.skipNext()
+                        invalidate()
                     }
                     .build()
             )
+
+        val actionStripBuilder = ActionStrip.Builder()
+            .addAction(
+                Action.Builder()
+                    .setTitle("Prev")
+                    .setOnClickListener {
+                        MediaSessionBridge.skipPrev()
+                        invalidate()
+                    }
+                    .build()
+            )
+
+        if (sessions.isNotEmpty()) {
+            actionStripBuilder.addAction(
+                Action.Builder()
+                    .setTitle("Players (${sessions.size})")
+                    .setOnClickListener {
+                        screenManager.push(CarActivePlayersScreen(carContext))
+                    }
+                    .build()
+            )
+        }
 
         return PaneTemplate.Builder(paneBuilder.build())
             .setTitle("AA Visualizer")
             .setHeaderAction(Action.APP_ICON)
+            .setActionStrip(actionStripBuilder.build())
             .build()
+    }
+
+    private fun buildArtworkCarIcon(artworkBytes: ByteArray?): CarIcon? {
+        if (artworkBytes == null || artworkBytes.isEmpty()) return null
+        val bmp = runCatching {
+            BitmapFactory.decodeByteArray(artworkBytes, 0, artworkBytes.size)
+        }.getOrNull() ?: return null
+        return CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
     }
 }
 
-class CarEqProfilesScreen(carContext: CarContext) : Screen(carContext) {
-    private val app = carContext.applicationContext as AAVisualizerApp
-    private val container = app.container
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var selectedCategory: ProfileCategory = ProfileCategory.MUSIC
-    private var pageIndex: Int = 0
-
+class CarActivePlayersScreen(carContext: CarContext) : Screen(carContext) {
     override fun onGetTemplate(): Template {
-        val profiles = container.profiles.value.filter { it.category == selectedCategory }
-        val activeId = container.activeProfileId.value
+        val sessions = MediaSessionBridge.activeSessionsList.value
+        val activePkg = MediaSessionBridge.externalPlayback.value?.packageName
 
-        val maxListItems = runCatching {
+        val maxItems = runCatching {
             carContext.getCarService(ConstraintManager::class.java)
                 .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
-        }.getOrDefault(6).coerceIn(4, 12)
-
-        val pageSize = (maxListItems - 1).coerceAtLeast(3)
-        val totalPages = ((profiles.size + pageSize - 1) / pageSize).coerceAtLeast(1)
-        pageIndex = pageIndex.coerceIn(0, totalPages - 1)
-        val pageItems = profiles.drop(pageIndex * pageSize).take(pageSize)
+        }.getOrDefault(6).coerceIn(3, 12)
 
         val listBuilder = ItemList.Builder()
-        pageItems.forEach { profile ->
-            val marker = if (profile.id == activeId) " (Active)" else ""
-            listBuilder.addItem(
-                Row.Builder()
-                    .setTitle("${profile.name}$marker")
-                    .addText("Gain ${profile.masterGainDb} dB • Bass ${profile.bassBoost / 10}%")
-                    .setOnClickListener {
-                        scope.launch {
-                            container.repository.setActiveProfileId(profile.id)
-                            screenManager.pop()
-                        }
-                    }
-                    .build()
-            )
+        sessions.take(maxItems).forEach { session ->
+            val marker = if (session.packageName == activePkg) " (Active)" else ""
+            val rowBuilder = Row.Builder()
+                .setTitle("${session.appLabel}$marker")
+                .addText("${session.title} — ${session.status.label}")
+                .setOnClickListener {
+                    MediaSessionBridge.selectMediaApp(carContext, session.packageName)
+                    screenManager.pop()
+                }
+            session.artworkBytes?.let { bytes ->
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()?.let { bmp ->
+                    rowBuilder.setImage(CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build(), Row.IMAGE_TYPE_SMALL)
+                }
+            }
+            listBuilder.addItem(rowBuilder.build())
         }
-        if (totalPages > 1) {
-            listBuilder.addItem(
-                Row.Builder()
-                    .setTitle("Next Page (${pageIndex + 1}/$totalPages)")
-                    .addText("Show more ${selectedCategory.label} profiles")
-                    .setOnClickListener {
-                        pageIndex = (pageIndex + 1) % totalPages
-                        invalidate()
-                    }
-                    .build()
-            )
-        }
-
-        val actionStrip = ActionStrip.Builder()
-            .addAction(
-                Action.Builder()
-                    .setTitle(selectedCategory.label)
-                    .setOnClickListener {
-                        val cats = ProfileCategory.entries
-                        selectedCategory = cats[(cats.indexOf(selectedCategory) + 1) % cats.size]
-                        pageIndex = 0
-                        invalidate()
-                    }
-                    .build()
-            )
-            .build()
 
         return ListTemplate.Builder()
             .setSingleList(listBuilder.build())
-            .setTitle("EQ • ${selectedCategory.label}")
+            .setTitle("Active Media Players")
             .setHeaderAction(Action.BACK)
-            .setActionStrip(actionStrip)
             .build()
     }
 }

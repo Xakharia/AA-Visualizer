@@ -5,17 +5,13 @@ import android.content.Context
 import com.example.audio.AudioAnalysisEngine
 import com.example.audio.AudioOutputMonitor
 import com.example.audio.BuiltinAudioPlayer
-import com.example.audio.DspAudioProcessor
 import com.example.data.local.AppDatabase
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.AudioRepository
-import com.example.integration.EqProfileWidgetProvider
 import com.example.model.AudioInputSource
-import com.example.model.EqProfile
 import com.example.model.LyricsUiState
 import com.example.model.PlaybackMetadata
 import com.example.model.PlaybackStatus
-import com.example.model.ProfileCategory
 import com.example.service.MediaSessionBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,32 +33,15 @@ class AppContainer(private val context: Context) {
     val prefs = UserPreferencesRepository(context)
     val repository = AudioRepository(database, prefs)
 
-    val dspProcessor = DspAudioProcessor()
     val analysisEngine = AudioAnalysisEngine(context)
-    val builtinPlayer = BuiltinAudioPlayer(context, dspProcessor) { pcm, len ->
+    val builtinPlayer = BuiltinAudioPlayer(context) { pcm, len ->
         analysisEngine.submitInternalPcm(pcm, len)
     }
     val outputMonitor = AudioOutputMonitor(context)
 
-    val profiles: StateFlow<List<EqProfile>> = repository.profiles.stateIn(
-        scope, SharingStarted.Eagerly, emptyList()
-    )
-    val activeProfileId: StateFlow<Long> = repository.activeProfileId.stateIn(
-        scope, SharingStarted.Eagerly, 1L
-    )
-    val eqEnabled: StateFlow<Boolean> = repository.eqEnabled.stateIn(
-        scope, SharingStarted.Eagerly, true
-    )
-
-    val activeProfile: StateFlow<EqProfile> = combine(profiles, activeProfileId) { list, id ->
-        list.firstOrNull { it.id == id }
-            ?: list.firstOrNull()
-            ?: EqProfile(id = 1L, name = "Default", category = ProfileCategory.MUSIC)
-    }.stateIn(
-        scope,
-        SharingStarted.Eagerly,
-        EqProfile(id = 1L, name = "Default", category = ProfileCategory.MUSIC)
-    )
+    @Volatile
+    var targetFps: Int = 60
+        private set
 
     val currentPlayback: StateFlow<PlaybackMetadata> = combine(
         builtinPlayer.playbackState,
@@ -87,7 +66,6 @@ class AppContainer(private val context: Context) {
         MediaSessionBridge.refreshAccessStatus(context)
 
         scope.launch {
-            repository.ensureSeeded()
             val savedSrc = repository.audioInputSource.first()
             val extId = MediaSessionBridge.externalSessionId.value
             analysisEngine.switchSource(savedSrc, externalSessionId = extId)
@@ -104,36 +82,10 @@ class AppContainer(private val context: Context) {
         }
 
         scope.launch {
-            combine(activeProfile, eqEnabled) { profile, enabled ->
-                profile to enabled
-            }.collect { (profile, enabled) ->
-                dspProcessor.updateProfile(profile, enabled)
-                EqProfileWidgetProvider.notifyDataChanged(context, profile.name, outputMonitor.currentDevice.value.shortLabel)
-            }
-        }
-
-        scope.launch {
             repository.visualizerConfig.collect { cfg ->
                 analysisEngine.sensitivity = cfg.sensitivity
                 analysisEngine.frequencyTilt = cfg.frequencyTilt
-            }
-        }
-
-        // Auto-apply profile when output device or external app changes
-        scope.launch {
-            combine(
-                outputMonitor.currentDevice,
-                MediaSessionBridge.externalPlayback,
-                repository.autoEqSwitchEnabled
-            ) { device, external, autoEnabled ->
-                Triple(device, external?.packageName, autoEnabled)
-            }.collect { (device, pkg, autoEnabled) ->
-                if (autoEnabled) {
-                    val resolved = repository.resolveProfileForContext(pkg, device)
-                    if (resolved != null && resolved != activeProfileId.value) {
-                        repository.setActiveProfileId(resolved)
-                    }
-                }
+                targetFps = cfg.targetFps
             }
         }
 
@@ -157,18 +109,9 @@ class AppContainer(private val context: Context) {
         }
     }
 
-    fun onExternalAudioSessionOpened(sessionId: Int, pkg: String?) {
-        dspProcessor.attachToSession(sessionId)
+    fun onExternalAudioSessionOpened(sessionId: Int, @Suppress("UNUSED_PARAMETER") pkg: String?) {
         if (analysisEngine.activeSource.value == AudioInputSource.EXTERNAL_SESSION) {
             analysisEngine.switchSource(AudioInputSource.EXTERNAL_SESSION, externalSessionId = sessionId)
-        }
-        scope.launch {
-            if (repository.autoEqSwitchEnabled.first()) {
-                val resolved = repository.resolveProfileForContext(pkg, outputMonitor.currentDevice.value)
-                if (resolved != null) {
-                    repository.setActiveProfileId(resolved)
-                }
-            }
         }
     }
 

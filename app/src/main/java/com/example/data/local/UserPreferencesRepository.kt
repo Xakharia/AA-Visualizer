@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AppThemeStyle
 import com.example.model.AudioInputSource
 import com.example.model.CarScreenPreset
@@ -33,6 +34,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SENSITIVITY = floatPreferencesKey("sensitivity")
         val FREQ_TILT = floatPreferencesKey("freq_tilt")
         val ANIM_SPEED = floatPreferencesKey("anim_speed")
+        val TARGET_FPS = intPreferencesKey("target_fps")
         val BRIGHTNESS = floatPreferencesKey("brightness")
         val TRANSPARENCY = floatPreferencesKey("transparency")
         val SHOW_TRACK = booleanPreferencesKey("show_track")
@@ -44,18 +46,13 @@ class UserPreferencesRepository(private val context: Context) {
         val SCREENSAVER_BRIGHTNESS = floatPreferencesKey("screensaver_brightness")
         val FAVORITE_STYLES = stringSetPreferencesKey("favorite_styles")
         val FAVORITES_ONLY = booleanPreferencesKey("favorites_only")
-        val ACTIVE_PROFILE_ID = longPreferencesKey("active_profile_id")
         val AUDIO_INPUT_SOURCE = stringPreferencesKey("audio_input_source")
-        val AUTO_EQ_SWITCH = booleanPreferencesKey("auto_eq_switch")
         val AUTO_LYRICS_FETCH = booleanPreferencesKey("auto_lyrics_fetch")
-        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
         buildConfig(prefs)
     }
-
-    val activeProfileId: Flow<Long> = context.dataStore.data.map { it[Keys.ACTIVE_PROFILE_ID] ?: 1L }
 
     val audioInputSource: Flow<AudioInputSource> = context.dataStore.data.map { prefs ->
         prefs[Keys.AUDIO_INPUT_SOURCE]?.let {
@@ -63,12 +60,12 @@ class UserPreferencesRepository(private val context: Context) {
         } ?: AudioInputSource.PLAYBACK_CAPTURE
     }
 
-    val autoEqSwitchEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_EQ_SWITCH] ?: true }
     val autoLyricsEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_LYRICS_FETCH] ?: true }
-    val eqEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.EQ_ENABLED] ?: true }
 
     private fun buildConfig(prefs: Preferences): VisualizerConfig {
         val favSet = prefs[Keys.FAVORITE_STYLES]?.mapNotNull { it.toIntOrNull() }?.toSet() ?: emptySet()
+        val storedFps = prefs[Keys.TARGET_FPS] ?: 60
+        val validFps = if (storedFps in ALLOWED_FPS_OPTIONS) storedFps else 60
         return VisualizerConfig(
             styleIndex = prefs[Keys.STYLE_INDEX] ?: 0,
             colorScheme = prefs[Keys.COLOR_SCHEME]?.let {
@@ -81,6 +78,7 @@ class UserPreferencesRepository(private val context: Context) {
             sensitivity = prefs[Keys.SENSITIVITY] ?: 1.1f,
             frequencyTilt = prefs[Keys.FREQ_TILT] ?: 0.0f,
             animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
+            targetFps = validFps,
             brightness = prefs[Keys.BRIGHTNESS] ?: 1.0f,
             transparency = prefs[Keys.TRANSPARENCY] ?: 0.9f,
             showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
@@ -103,6 +101,7 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = buildConfig(prefs)
             val updated = transform(current)
+            val validFps = if (updated.targetFps in ALLOWED_FPS_OPTIONS) updated.targetFps else 60
             prefs[Keys.STYLE_INDEX] = updated.styleIndex
             prefs[Keys.COLOR_SCHEME] = updated.colorScheme.name
             prefs[Keys.BACKGROUND_HEX] = updated.backgroundHex
@@ -112,6 +111,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.SENSITIVITY] = updated.sensitivity
             prefs[Keys.FREQ_TILT] = updated.frequencyTilt
             prefs[Keys.ANIM_SPEED] = updated.animationSpeed
+            prefs[Keys.TARGET_FPS] = validFps
             prefs[Keys.BRIGHTNESS] = updated.brightness
             prefs[Keys.TRANSPARENCY] = updated.transparency
             prefs[Keys.SHOW_TRACK] = updated.showTrackOverlay
@@ -126,23 +126,11 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setActiveProfileId(id: Long) {
-        context.dataStore.edit { it[Keys.ACTIVE_PROFILE_ID] = id }
-    }
-
     suspend fun setAudioInputSource(source: AudioInputSource) {
         context.dataStore.edit { it[Keys.AUDIO_INPUT_SOURCE] = source.name }
     }
 
-    suspend fun setAutoEqSwitch(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AUTO_EQ_SWITCH] = enabled }
-    }
-
     suspend fun setAutoLyrics(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_LYRICS_FETCH] = enabled }
-    }
-
-    suspend fun setEqEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.EQ_ENABLED] = enabled }
     }
 }

@@ -26,7 +26,6 @@ import java.nio.ByteOrder
 
 class BuiltinAudioPlayer(
     private val context: Context,
-    private val dspProcessor: DspAudioProcessor,
     private val onPcmFrame: (ShortArray, Int) -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -121,7 +120,6 @@ class BuiltinAudioPlayer(
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
                 audioTrack = track
-                dspProcessor.attachToSession(track.audioSessionId)
                 track.play()
 
                 _playbackState.value = meta.copy(
@@ -158,7 +156,6 @@ class BuiltinAudioPlayer(
                         val pcm = ShortArray(shortCount)
                         outBuf.asShortBuffer().get(pcm)
                         if (channels >= 2) {
-                            dspProcessor.processStereoPcm16(pcm, shortCount)
                             val mono = ShortArray(shortCount / channels) { idx ->
                                 pcm[idx * channels]
                             }

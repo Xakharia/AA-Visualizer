@@ -12,18 +12,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AAVisualizerApp
-import com.example.model.AppRouting
+import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
-import com.example.model.DeviceRouting
-import com.example.model.EqProfile
 import com.example.model.LyricsUiState
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
+import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.service.AudioMonitorService
 import com.example.service.MediaSessionBridge
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,28 +40,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeInputSource: StateFlow<AudioInputSource> = container.analysisEngine.activeSource
     val engineStatus: StateFlow<String> = container.analysisEngine.statusText
     val hasActiveProjection: StateFlow<Boolean> = container.analysisEngine.hasActiveProjection
-    val dspStatus: StateFlow<String> = container.dspProcessor.dspStatus
     val currentDevice: StateFlow<OutputDeviceType> = container.outputMonitor.currentDevice
-    val deviceDetailName: StateFlow<String> = container.outputMonitor.deviceDetailName
     val currentPlayback: StateFlow<PlaybackMetadata> = container.currentPlayback
-    val activeMediaSessions: StateFlow<List<PlaybackMetadata>> = MediaSessionBridge.activeSessionsList
-    val profiles: StateFlow<List<EqProfile>> = container.profiles
-    val activeProfile: StateFlow<EqProfile> = container.activeProfile
-    val eqEnabled: StateFlow<Boolean> = container.eqEnabled
     val lyricsState: StateFlow<LyricsUiState> = container.lyricsState
     val notificationAccessGranted: StateFlow<Boolean> = MediaSessionBridge.notificationAccessGranted
 
     val visualizerConfig: StateFlow<VisualizerConfig> = repo.visualizerConfig.stateIn(
         viewModelScope, SharingStarted.Eagerly, VisualizerConfig()
-    )
-    val deviceRoutings: StateFlow<List<DeviceRouting>> = repo.deviceRoutings.stateIn(
-        viewModelScope, SharingStarted.Eagerly, emptyList()
-    )
-    val appRoutings: StateFlow<List<AppRouting>> = repo.appRoutings.stateIn(
-        viewModelScope, SharingStarted.Eagerly, emptyList()
-    )
-    val autoEqSwitchEnabled: StateFlow<Boolean> = repo.autoEqSwitchEnabled.stateIn(
-        viewModelScope, SharingStarted.Eagerly, true
     )
     val autoLyricsEnabled: StateFlow<Boolean> = repo.autoLyricsEnabled.stateIn(
         viewModelScope, SharingStarted.Eagerly, true
@@ -128,10 +111,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MediaSessionBridge.skipPrev()
     }
 
-    fun selectMediaApp(packageName: String) {
-        MediaSessionBridge.selectMediaApp(app, packageName)
-    }
-
     fun playLocalAudioUri(uri: Uri) {
         viewModelScope.launch {
             repo.setAudioInputSource(AudioInputSource.LOCAL_FILE)
@@ -189,126 +168,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return ((cur.toFloat() / max.toFloat()) * 100f).roundToInt()
     }
 
-    // Equalizer & Profiles
-    fun selectProfile(profileId: Long) {
-        viewModelScope.launch { repo.setActiveProfileId(profileId) }
-    }
-
-    fun cycleNextProfile() {
-        val list = profiles.value
-        if (list.isEmpty()) return
-        val idx = list.indexOfFirst { it.id == activeProfile.value.id }
-        val next = list[(idx + 1) % list.size]
-        selectProfile(next.id)
-    }
-
-    fun toggleEqEnabled() {
-        viewModelScope.launch { repo.setEqEnabled(!eqEnabled.value) }
-    }
-
-    fun updateBand(index: Int, valueDb: Float) {
-        val current = activeProfile.value
-        val updatedBands = current.bandsDb.toMutableList().apply {
-            if (index in indices) this[index] = valueDb.coerceIn(-12f, 12f)
-        }
-        saveEditedProfile(current.copy(bandsDb = updatedBands))
-    }
-
-    fun updateBassBoost(strength: Int) {
-        saveEditedProfile(activeProfile.value.copy(bassBoost = strength.coerceIn(0, 1000)))
-    }
-
-    fun updateTreble(db: Float) {
-        saveEditedProfile(activeProfile.value.copy(trebleBoostDb = db.coerceIn(-12f, 12f)))
-    }
-
-    fun updateMasterGain(db: Float) {
-        saveEditedProfile(activeProfile.value.copy(masterGainDb = db.coerceIn(-12f, 12f)))
-    }
-
-    fun updateBalance(balance: Float) {
-        saveEditedProfile(activeProfile.value.copy(balance = balance.coerceIn(-1f, 1f)))
-    }
-
-    fun toggleAgc() {
-        val current = activeProfile.value
-        saveEditedProfile(current.copy(agcEnabled = !current.agcEnabled))
-    }
-
-    fun toggleSmartBass() {
-        val current = activeProfile.value
-        saveEditedProfile(current.copy(smartBassEnabled = !current.smartBassEnabled))
-    }
-
-    fun toggleLimiter() {
-        val current = activeProfile.value
-        saveEditedProfile(current.copy(limiterEnabled = !current.limiterEnabled))
-    }
-
-    private fun saveEditedProfile(updated: EqProfile) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.updateProfile(updated)
-        }
-    }
-
-    fun createCustomProfile(name: String, copyCurrent: Boolean = true) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val newId = repo.createCustomProfile(name, if (copyCurrent) activeProfile.value else null)
-            repo.setActiveProfileId(newId)
-        }
-    }
-
-    fun duplicateProfile(profile: EqProfile) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val newId = repo.duplicateProfile(profile)
-            repo.setActiveProfileId(newId)
-        }
-    }
-
-    fun renameProfile(profile: EqProfile, newName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.renameCustomProfile(profile, newName)
-        }
-    }
-
-    fun moveProfileOrder(profileId: Long, delta: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.moveProfileOrder(profileId, delta)
-        }
-    }
-
-    fun deleteCustomProfile(profileId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.deleteCustomProfile(profileId)
-            if (activeProfile.value.id == profileId) {
-                repo.setActiveProfileId(1L)
-            }
-        }
-    }
-
-    // Routing
-    fun setDeviceRouting(deviceType: OutputDeviceType, profileId: Long, enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.setDeviceRouting(deviceType, profileId, enabled)
-        }
-    }
-
-    fun setAppRouting(packageName: String, appLabel: String, profileId: Long, enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.setAppRouting(packageName, appLabel, profileId, enabled)
-        }
-    }
-
-    fun deleteAppRouting(packageName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.deleteAppRouting(packageName)
-        }
-    }
-
-    fun setAutoEqSwitch(enabled: Boolean) {
-        viewModelScope.launch { repo.setAutoEqSwitch(enabled) }
-    }
-
     // Visualizer config & Favorites
     fun selectVisualizerStyle(index: Int) {
         viewModelScope.launch {
@@ -341,7 +200,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.updateVisualizerConfig { cfg ->
                 if (enabled && cfg.favoriteStyleIndices.isEmpty()) {
-                    // Add current style as initial favorite so Favorites Only works smoothly in 1 tap
                     cfg.copy(
                         favoriteStyleIndices = setOf(cfg.styleIndex),
                         favoritesOnlyMode = true
@@ -371,6 +229,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val targetIdx = ((baseIdx + delta) % available.size + available.size) % available.size
                 cfg.copy(styleIndex = available[targetIdx].index)
             }
+        }
+    }
+
+    fun cycleColorScheme(): VisualizerColorScheme {
+        val schemes = VisualizerColorScheme.entries
+        val current = visualizerConfig.value.colorScheme
+        val next = schemes[(schemes.indexOf(current) + 1) % schemes.size]
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                val cur = cfg.colorScheme
+                val updated = schemes[(schemes.indexOf(cur) + 1) % schemes.size]
+                cfg.copy(colorScheme = updated)
+            }
+        }
+        return next
+    }
+
+    fun setTargetFps(fps: Int) {
+        val valid = if (fps in ALLOWED_FPS_OPTIONS) fps else 60
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(targetFps = valid) }
         }
     }
 

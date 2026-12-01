@@ -13,7 +13,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -92,13 +94,23 @@ private fun DreamVisualizerContent(app: AAVisualizerApp) {
     val meta by app.container.currentPlayback.collectAsStateWithLifecycle()
 
     var phase by remember { mutableFloatStateOf(0f) }
+    var renderedFrame by remember { mutableStateOf(frame) }
+    val latestFrame by rememberUpdatedState(frame)
     val peaks = remember { FloatArray(64) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(config.animationSpeed) {
+    LaunchedEffect(config.animationSpeed, config.targetFps) {
+        val fps = config.targetFps.coerceIn(15, 60)
+        val intervalNs = 1_000_000_000L / fps
+        var lastTickNs = 0L
         while (true) {
-            withFrameNanos {
-                phase += 0.016f * config.animationSpeed
+            withFrameNanos { nowNs ->
+                if (lastTickNs == 0L || nowNs - lastTickNs >= intervalNs) {
+                    val dtSec = if (lastTickNs == 0L) (1f / fps) else ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                    lastTickNs = nowNs
+                    phase += dtSec * config.animationSpeed
+                    renderedFrame = latestFrame
+                }
             }
         }
     }
@@ -123,7 +135,7 @@ private fun DreamVisualizerContent(app: AAVisualizerApp) {
             .background(Color.Black)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            renderVisualizerFrame(frame, effectiveCfg, phase, peaks)
+            renderVisualizerFrame(renderedFrame, effectiveCfg, phase, peaks)
         }
         Column(
             modifier = Modifier
