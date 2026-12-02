@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -91,6 +92,7 @@ import com.example.model.VisualizerStyle
 import com.example.ui.dashboard.ExpandableSeekProgressBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,8 +123,8 @@ fun VisualizerScreen(
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var phase by remember { mutableFloatStateOf(0f) }
-    var renderedFrame by remember { mutableStateOf(frame) }
+    val phaseState = remember { mutableFloatStateOf(0f) }
+    val renderedFrameState = remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
     val peaks = remember { FloatArray(68) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -135,28 +137,33 @@ fun VisualizerScreen(
 
     LaunchedEffect(config.animationSpeed, config.targetFps) {
         val fps = config.targetFps.coerceIn(15, 60)
-        val intervalMs = (1000L / fps).coerceAtLeast(16L)
-        var lastTickNs = System.nanoTime()
-        while (true) {
-            delay(intervalMs)
-            val nowNs = System.nanoTime()
-            val dtSec = ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
-            lastTickNs = nowNs
-            phase += dtSec * config.animationSpeed
-            renderedFrame = latestFrame
+        val intervalNs = (1_000_000_000L / fps).coerceAtLeast(16_000_000L)
+        var lastTickNs = 0L
+        while (isActive) {
+            withFrameNanos { frameTimeNanos ->
+                if (lastTickNs == 0L) {
+                    lastTickNs = frameTimeNanos
+                    renderedFrameState.value = latestFrame
+                } else if (frameTimeNanos - lastTickNs >= intervalNs) {
+                    val dtSec = ((frameTimeNanos - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                    lastTickNs = frameTimeNanos
+                    phaseState.floatValue += dtSec * config.animationSpeed
+                    renderedFrameState.value = latestFrame
+                }
+            }
         }
     }
 
     if (isFullscreen) {
         BackHandler { onToggleFullscreen() }
         FullscreenVisualizerStage(
-            frame = renderedFrame,
+            frameProvider = { renderedFrameState.value },
             config = config,
             playback = playback,
             lyricsState = lyricsState,
             albumBitmap = albumBitmap,
             albumColors = albumColors,
-            phase = phase,
+            phaseProvider = { phaseState.floatValue },
             peaks = peaks,
             onExitFullscreen = onToggleFullscreen,
             onTogglePlayPause = onTogglePlayPause,
@@ -187,12 +194,16 @@ fun VisualizerScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 VisualizerStageCard(
-                    frame = renderedFrame,
+                    frameProvider = { renderedFrameState.value },
+                    peakDb = frame.peakDb,
+                    bass = frame.bass,
+                    mid = frame.mid,
+                    treble = frame.treble,
                     config = config,
                     playback = playback,
                     albumBitmap = albumBitmap,
                     albumColors = albumColors,
-                    phase = phase,
+                    phaseProvider = { phaseState.floatValue },
                     peaks = peaks,
                     engineStatus = engineStatus,
                     onToggleFullscreen = onToggleFullscreen,
@@ -241,12 +252,16 @@ fun VisualizerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 VisualizerStageCard(
-                    frame = renderedFrame,
+                    frameProvider = { renderedFrameState.value },
+                    peakDb = frame.peakDb,
+                    bass = frame.bass,
+                    mid = frame.mid,
+                    treble = frame.treble,
                     config = config,
                     playback = playback,
                     albumBitmap = albumBitmap,
                     albumColors = albumColors,
-                    phase = phase,
+                    phaseProvider = { phaseState.floatValue },
                     peaks = peaks,
                     engineStatus = engineStatus,
                     onToggleFullscreen = onToggleFullscreen,
@@ -296,12 +311,16 @@ fun VisualizerScreen(
 
 @Composable
 private fun VisualizerStageCard(
-    frame: AudioAnalysisFrame,
+    frameProvider: () -> AudioAnalysisFrame,
+    peakDb: Float,
+    bass: Float,
+    mid: Float,
+    treble: Float,
     config: VisualizerConfig,
     playback: PlaybackMetadata,
     albumBitmap: Bitmap?,
     albumColors: Pair<Color?, Color?>,
-    phase: Float,
+    phaseProvider: () -> Float,
     peaks: FloatArray,
     engineStatus: String,
     onToggleFullscreen: () -> Unit,
@@ -345,9 +364,9 @@ private fun VisualizerStageCard(
             }
 
             VisualizerCanvas(
-                frame = frame,
+                frameProvider = frameProvider,
                 config = config,
-                phase = phase,
+                phaseProvider = phaseProvider,
                 peaks = peaks,
                 albumPrimary = albumColors.first,
                 albumSecondary = albumColors.second,
@@ -368,7 +387,7 @@ private fun VisualizerStageCard(
                     color = Color.Black.copy(alpha = 0.55f)
                 ) {
                     Text(
-                        text = "${config.activeStyle.title} • ${frame.peakDb.toInt()} dB",
+                        text = "${config.activeStyle.title} • ${peakDb.toInt()} dB",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -436,9 +455,9 @@ private fun VisualizerStageCard(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EnergyBadge("BASS", frame.bass, MaterialTheme.colorScheme.primary)
-                    EnergyBadge("MID", frame.mid, MaterialTheme.colorScheme.secondary)
-                    EnergyBadge("HIGH", frame.treble, MaterialTheme.colorScheme.tertiary)
+                    EnergyBadge("BASS", bass, MaterialTheme.colorScheme.primary)
+                    EnergyBadge("MID", mid, MaterialTheme.colorScheme.secondary)
+                    EnergyBadge("HIGH", treble, MaterialTheme.colorScheme.tertiary)
                 }
             }
         }
@@ -778,13 +797,13 @@ private fun SliderParam(label: String, value: Float, range: ClosedFloatingPointR
 
 @Composable
 private fun FullscreenVisualizerStage(
-    frame: AudioAnalysisFrame,
+    frameProvider: () -> AudioAnalysisFrame,
     config: VisualizerConfig,
     playback: PlaybackMetadata,
     lyricsState: LyricsUiState,
     albumBitmap: Bitmap?,
     albumColors: Pair<Color?, Color?>,
-    phase: Float,
+    phaseProvider: () -> Float,
     peaks: FloatArray,
     onExitFullscreen: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -875,9 +894,9 @@ private fun FullscreenVisualizerStage(
                 )
             }
             VisualizerCanvas(
-                frame = frame,
+                frameProvider = frameProvider,
                 config = config,
-                phase = phase,
+                phaseProvider = phaseProvider,
                 peaks = peaks,
                 albumPrimary = albumColors.first,
                 albumSecondary = albumColors.second,

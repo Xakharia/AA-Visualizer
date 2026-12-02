@@ -385,10 +385,32 @@ internal fun DrawScope.drawAutoMinimal(
 private fun updateStereoState(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
+    intensity: Float,
     isGlowPass: Boolean
 ): StereoLevels {
-    val leftRaw = frame.leftLevel.coerceIn(0f, 1f)
-    val rightRaw = frame.rightLevel.coerceIn(0f, 1f)
+    val scale = intensity.coerceIn(0.3f, 2.15f)
+    val isUnity = kotlin.math.abs(scale - 1.0f) < 0.02f
+
+    val leftRaw = if (isUnity) {
+        frame.leftLevel.coerceIn(0f, 1f)
+    } else {
+        (frame.leftLevel * scale).coerceIn(0f, 1f)
+    }
+    val rightRaw = if (isUnity) {
+        frame.rightLevel.coerceIn(0f, 1f)
+    } else {
+        (frame.rightLevel * scale).coerceIn(0f, 1f)
+    }
+    val leftDbAdjusted = when {
+        frame.leftDb <= -59.5f -> -60f
+        isUnity -> frame.leftDb
+        else -> (leftRaw * 48f - 48f).coerceIn(-60f, 0f)
+    }
+    val rightDbAdjusted = when {
+        frame.rightDb <= -59.5f -> -60f
+        isUnity -> frame.rightDb
+        else -> (rightRaw * 48f - 48f).coerceIn(-60f, 0f)
+    }
 
     if (peaks.size < 68) {
         return StereoLevels(
@@ -398,8 +420,8 @@ private fun updateStereoState(
             rightPeak = rightRaw,
             leftNeedle = leftRaw,
             rightNeedle = rightRaw,
-            leftDb = frame.leftDb,
-            rightDb = frame.rightDb,
+            leftDb = leftDbAdjusted,
+            rightDb = rightDbAdjusted,
             isTrueStereo = frame.isTrueStereo
         )
     }
@@ -421,8 +443,8 @@ private fun updateStereoState(
         rightPeak = peaks[65].coerceIn(0f, 1f),
         leftNeedle = peaks[66].coerceIn(0f, 1f),
         rightNeedle = peaks[67].coerceIn(0f, 1f),
-        leftDb = frame.leftDb,
-        rightDb = frame.rightDb,
+        leftDb = leftDbAdjusted,
+        rightDb = rightDbAdjusted,
         isTrueStereo = frame.isTrueStereo
     )
 }
@@ -452,11 +474,11 @@ private fun formatDbReadout(db: Float): String {
 internal fun DrawScope.drawStereoLedVertical(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
-    @Suppress("UNUSED_PARAMETER") intensity: Float,
+    intensity: Float,
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, isGlowPass)
+    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
     val segCount = 16
     val redLedStart = segCount - 2 // Top 2 LEDs in red (-6 dB .. 0 dB at 3 dB/LED)
 
@@ -497,7 +519,7 @@ internal fun DrawScope.drawStereoLedVertical(
             letterSpacing = 0.06f
         }
         drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "MONO MIX (OS API)",
+            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "Stereo",
             size.width / 2f,
             meterTop - 22f,
             modePaint
@@ -597,11 +619,11 @@ internal fun DrawScope.drawStereoLedVertical(
 internal fun DrawScope.drawStereoLedHorizontal(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
-    @Suppress("UNUSED_PARAMETER") intensity: Float,
+    intensity: Float,
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, isGlowPass)
+    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
     val segCount = 18
     val redLedStart = segCount - 2 // Top (rightmost) 2 LEDs in red
 
@@ -644,7 +666,7 @@ internal fun DrawScope.drawStereoLedHorizontal(
             letterSpacing = 0.06f
         }
         drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "MONO MIX (OS API)",
+            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "Stereo",
             size.width / 2f,
             startY - 26f,
             modePaint
@@ -739,11 +761,11 @@ internal fun DrawScope.drawStereoLedHorizontal(
 internal fun DrawScope.drawAnalogStereoVu(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
-    @Suppress("UNUSED_PARAMETER") intensity: Float,
+    intensity: Float,
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, isGlowPass)
+    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
     if (!isGlowPass) {
         drawRect(color = Color(0xFF090A0D))
     }
@@ -774,7 +796,7 @@ internal fun DrawScope.drawAnalogStereoVu(
             letterSpacing = 0.06f
         }
         drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "MONO MIX (OS API)",
+            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "Stereo",
             size.width * 0.5f,
             (centerY - outerR - 14f).coerceAtLeast(28f),
             modePaint

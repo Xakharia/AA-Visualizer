@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +70,7 @@ import com.example.ui.theme.AccentPaletteOptions
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.VisualizerCanvas
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -394,23 +396,28 @@ private fun ScreensaverPreviewOverlay(
     albumColors: Pair<Color?, Color?>,
     onDismiss: () -> Unit
 ) {
-    var phase by remember { mutableFloatStateOf(0f) }
-    var renderedFrame by remember { mutableStateOf(frame) }
+    val phaseState = remember { mutableFloatStateOf(0f) }
+    val renderedFrameState = remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
     val peaks = remember { FloatArray(68) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(config.animationSpeed, config.targetFps) {
         val fps = config.targetFps.coerceIn(15, 60)
-        val intervalMs = (1000L / fps).coerceAtLeast(16L)
-        var lastTickNs = System.nanoTime()
-        while (true) {
-            delay(intervalMs)
-            val nowNs = System.nanoTime()
-            val dtSec = ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
-            lastTickNs = nowNs
-            phase += dtSec * config.animationSpeed
-            renderedFrame = latestFrame
+        val intervalNs = (1_000_000_000L / fps).coerceAtLeast(16_000_000L)
+        var lastTickNs = 0L
+        while (isActive) {
+            withFrameNanos { frameTimeNanos ->
+                if (lastTickNs == 0L) {
+                    lastTickNs = frameTimeNanos
+                    renderedFrameState.value = latestFrame
+                } else if (frameTimeNanos - lastTickNs >= intervalNs) {
+                    val dtSec = ((frameTimeNanos - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                    lastTickNs = frameTimeNanos
+                    phaseState.floatValue += dtSec * config.animationSpeed
+                    renderedFrameState.value = latestFrame
+                }
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -430,9 +437,9 @@ private fun ScreensaverPreviewOverlay(
             .clickable { onDismiss() }
     ) {
         VisualizerCanvas(
-            frame = renderedFrame,
+            frameProvider = { renderedFrameState.value },
             config = oledCfg,
-            phase = phase,
+            phaseProvider = { phaseState.floatValue },
             peaks = peaks,
             albumPrimary = albumColors.first,
             albumSecondary = albumColors.second,

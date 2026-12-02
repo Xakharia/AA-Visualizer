@@ -46,6 +46,27 @@ fun VisualizerCanvas(
     albumSecondary: Color? = null,
     modifier: Modifier = Modifier
 ) {
+    VisualizerCanvas(
+        frameProvider = { frame },
+        config = config,
+        phaseProvider = { phase },
+        peaks = peaks,
+        albumPrimary = albumPrimary,
+        albumSecondary = albumSecondary,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun VisualizerCanvas(
+    frameProvider: () -> AudioAnalysisFrame,
+    config: VisualizerConfig,
+    phaseProvider: () -> Float,
+    peaks: FloatArray,
+    albumPrimary: Color? = null,
+    albumSecondary: Color? = null,
+    modifier: Modifier = Modifier
+) {
     val glow = config.glowBlur.coerceIn(0f, 1f)
     Box(modifier = modifier) {
         if (glow > 0.02f) {
@@ -57,9 +78,9 @@ fun VisualizerCanvas(
                     .alpha(0.58f + glow * 0.37f)
             ) {
                 renderVisualizerFrame(
-                    frame = frame,
+                    frame = frameProvider(),
                     config = config,
-                    phase = phase,
+                    phase = phaseProvider(),
                     peaks = peaks,
                     albumPrimary = albumPrimary,
                     albumSecondary = albumSecondary,
@@ -69,9 +90,9 @@ fun VisualizerCanvas(
         }
         Canvas(modifier = Modifier.fillMaxSize()) {
             renderVisualizerFrame(
-                frame = frame,
+                frame = frameProvider(),
                 config = config,
-                phase = phase,
+                phase = phaseProvider(),
                 peaks = peaks,
                 albumPrimary = albumPrimary,
                 albumSecondary = albumSecondary,

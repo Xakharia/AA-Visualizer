@@ -127,10 +127,16 @@ class ExampleUnitTest {
     fun monoVisualizerBytesHonestyFlagsNonStereoAndMatchesLeftRightDb() {
         val fft = FftProcessor(1024, 44100)
         val fftBytes = ByteArray(128) { 10 }
-        val waveBytes = ByteArray(128) { idx -> if (idx == 0) 255.toByte() else 128.toByte() }
+        // Place peak at index 13 (not a multiple of 8) to verify full-buffer peak scan
+        val waveBytes = ByteArray(1024) { idx -> if (idx == 13) 192.toByte() else 128.toByte() }
         val monoFrame = fft.processFftBytes(fftBytes, waveBytes)
         assertEquals(false, monoFrame.isTrueStereo)
         assertEquals(monoFrame.leftDb, monoFrame.rightDb, 0.001f)
         assertEquals(monoFrame.leftLevel, monoFrame.rightLevel, 0.001f)
+        assertTrue("Expected ~ -6.02 dB from sample 13, got ${monoFrame.leftDb}", monoFrame.leftDb in -6.5f..-5.8f)
+
+        val measuredFrame = fft.processFftBytes(fftBytes, waveBytes, measuredPeakDb = -12.4f)
+        assertEquals(-12.4f, measuredFrame.leftDb, 0.01f)
+        assertEquals(-12.4f, measuredFrame.rightDb, 0.01f)
     }
 }

@@ -184,7 +184,8 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         fftBytes: ByteArray,
         waveformBytes: ByteArray?,
         sensitivity: Float = 1.0f,
-        frequencyTilt: Float = 0f
+        frequencyTilt: Float = 0f,
+        measuredPeakDb: Float? = null
     ): AudioAnalysisFrame {
         val n = fftBytes.size / 2
         val half = n.coerceAtLeast(2)
@@ -213,13 +214,17 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         }
 
         var wavePeak = 1e-4f
+        if (waveformBytes != null && waveformBytes.isNotEmpty()) {
+            for (b in waveformBytes) {
+                val s = ((b.toInt() and 0xFF) - 128) / 128f
+                val absS = kotlin.math.abs(s)
+                if (absS > wavePeak) wavePeak = absS
+            }
+        }
         val waveform = FloatArray(128) { idx ->
             if (waveformBytes != null && waveformBytes.isNotEmpty()) {
                 val src = (idx * waveformBytes.size) / 128
-                val s = ((waveformBytes[src].toInt() and 0xFF) - 128) / 128f
-                val absS = kotlin.math.abs(s)
-                if (absS > wavePeak) wavePeak = absS
-                s
+                ((waveformBytes[src].toInt() and 0xFF) - 128) / 128f
             } else 0f
         }
 
@@ -236,7 +241,8 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             beatEnvelope = (beatEnvelope * 0.86f).coerceAtLeast(0f)
         }
 
-        val monoDb = (20f * log10(wavePeak.coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
+        val waveDb = (20f * log10(wavePeak.coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
+        val monoDb = (measuredPeakDb ?: waveDb).coerceIn(-60f, 0f)
         val monoLvl = dbToMeterLevel(monoDb)
 
         return AudioAnalysisFrame(

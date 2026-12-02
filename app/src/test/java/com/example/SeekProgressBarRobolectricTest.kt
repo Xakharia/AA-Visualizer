@@ -1,9 +1,7 @@
 package com.example
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
-import android.graphics.Paint
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
@@ -40,13 +38,14 @@ class SeekProgressBarRobolectricTest {
 
     @Test
     fun `album art palette extractor picks distinct vibrant colors and applies to default scheme`() {
-        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint()
-        paint.color = AndroidColor.rgb(220, 40, 60) // Crimson red left half
-        canvas.drawRect(0f, 0f, 40f, 64f, paint)
-        paint.color = AndroidColor.rgb(20, 180, 235) // Cyan blue right half
-        canvas.drawRect(40f, 0f, 64f, 64f, paint)
+        val w = 64
+        val h = 64
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            if (x < 40) AndroidColor.rgb(220, 40, 60) else AndroidColor.rgb(20, 180, 235)
+        }
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
 
         val (primary, secondary) = extractAlbumArtPalette(bmp)
         assertNotNull(primary)
@@ -84,7 +83,10 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("playback_progress_bar").performTouchInput {
             swipeRight(startX = width * 0.3f, endX = width * 0.85f)
         }
-        composeRule.mainClock.advanceTimeBy(150)
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(50)
+            composeRule.onAllNodesWithTag("playback_progress_thumb").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("playback_progress_thumb").assertIsDisplayed()
         assertTrue("Expected forward seek > 120s, got $currentPosMs", currentPosMs > 120_000L)
 

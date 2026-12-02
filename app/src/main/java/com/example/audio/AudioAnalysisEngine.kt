@@ -104,27 +104,36 @@ class AudioAnalysisEngine(private val context: Context) {
         runCatching {
             val vis = Visualizer(targetSession).apply {
                 captureSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024)
-                scalingMode = Visualizer.SCALING_MODE_NORMALIZED
+                scalingMode = Visualizer.SCALING_MODE_AS_PLAYED
+                runCatching { measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS }
                 enabled = true
             }
             visualizer = vis
             _statusText.value = if (targetSession > 0) {
-                "Session $targetSession Active (Mono API)"
+                "Session $targetSession Active (Stereo)"
             } else {
-                "Output Mix Active (Mono API)"
+                "Output Mix Active (Stereo)"
             }
             captureJob = scope.launch {
                 val fft = ByteArray(vis.captureSize)
                 val wave = ByteArray(vis.captureSize)
+                val peakRms = Visualizer.MeasurementPeakRms()
                 while (isActive) {
                     val r1 = vis.getFft(fft)
                     val r2 = vis.getWaveForm(wave)
-                    if (r1 == Visualizer.SUCCESS) {
+                    val mStatus = runCatching { vis.getMeasurementPeakRms(peakRms) }.getOrDefault(Visualizer.ERROR)
+                    val measuredDb = if (mStatus == Visualizer.SUCCESS && peakRms.mPeak in -9599..0) {
+                        (peakRms.mPeak / 100f).coerceIn(-60f, 0f)
+                    } else {
+                        null
+                    }
+                    if (r1 == Visualizer.SUCCESS || r2 == Visualizer.SUCCESS) {
                         _analysisFrame.value = fftProcessor.processFftBytes(
-                            fft,
-                            if (r2 == Visualizer.SUCCESS) wave else null,
-                            sensitivity,
-                            frequencyTilt
+                            fftBytes = fft,
+                            waveformBytes = if (r2 == Visualizer.SUCCESS) wave else null,
+                            sensitivity = sensitivity,
+                            frequencyTilt = frequencyTilt,
+                            measuredPeakDb = measuredDb
                         )
                     }
                     delay(16)
