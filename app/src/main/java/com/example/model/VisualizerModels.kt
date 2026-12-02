@@ -48,13 +48,13 @@ enum class VisualizerStyle(
 }
 
 enum class VisualizerColorScheme(val label: String) {
+    ALBUM_ART("Song Artwork"),
     CYBER_CYAN("Cyber Cyan"),
     NEON_VIOLET("Neon Violet"),
     SUNSET_EMBER("Sunset Ember"),
     EMERALD_MATRIX("Emerald Matrix"),
     RAINBOW_PRISM("Rainbow Prism"),
-    MONOCHROME_ICE("Monochrome Ice"),
-    ALBUM_ART("Album Art Adaptive")
+    MONOCHROME_ICE("Monochrome Ice")
 }
 
 enum class AppThemeStyle(val label: String, val subtitle: String) {
@@ -82,7 +82,7 @@ val ALLOWED_FPS_OPTIONS = listOf(15, 25, 30, 60)
 @Immutable
 data class VisualizerConfig(
     val styleIndex: Int = 0,
-    val colorScheme: VisualizerColorScheme = VisualizerColorScheme.CYBER_CYAN,
+    val colorScheme: VisualizerColorScheme = VisualizerColorScheme.ALBUM_ART,
     val backgroundHex: Long = 0xFF070911,
     val useOledBlackBg: Boolean = false,
     val showAlbumArtBg: Boolean = true,

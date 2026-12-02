@@ -72,10 +72,10 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Enable Media Tags").assertDoesNotExist()
         composeRule.onNodeWithText("Audio-reactive automotive dashboard active").assertDoesNotExist()
 
-        // Double-tapping the visualizer cycles the color palette
+        // Double-tapping the visualizer cycles from default Song Artwork palette to Cyber Cyan
         composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput { doubleClick() }
         composeRule.mainClock.advanceTimeBy(150)
-        composeRule.onNodeWithText("Palette: Neon Violet").assertIsDisplayed()
+        composeRule.onNodeWithText("Palette: Cyber Cyan").assertIsDisplayed()
 
         // Favorite icon, favorites lock, and fullscreen icon become invisible after 3 seconds
         composeRule.mainClock.advanceTimeBy(3500)
@@ -130,6 +130,12 @@ class ExampleRobolectricTest {
         composeRule.mainClock.advanceTimeBy(200)
         composeRule.onNodeWithText("30 FPS").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("match_artwork_palette_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("color_scheme_ALBUM_ART")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("preview_screensaver_button")
             .performScrollTo()
             .assertIsDisplayed()

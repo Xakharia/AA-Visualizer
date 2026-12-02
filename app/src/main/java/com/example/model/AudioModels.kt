@@ -52,13 +52,29 @@ data class AudioAnalysisFrame(
     val beatIntensity: Float = 0f,
     val isBeat: Boolean = false,
     val peakDb: Float = -60f,
+    val leftDb: Float = -60f,
+    val rightDb: Float = -60f,
+    val leftLevel: Float = 0f,
+    val rightLevel: Float = 0f,
+    val isTrueStereo: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis()
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is AudioAnalysisFrame) return false
-        return timestampMs == other.timestampMs && rms == other.rms && beatIntensity == other.beatIntensity
+        return timestampMs == other.timestampMs &&
+            rms == other.rms &&
+            beatIntensity == other.beatIntensity &&
+            leftDb == other.leftDb &&
+            rightDb == other.rightDb &&
+            isTrueStereo == other.isTrueStereo
     }
 
-    override fun hashCode(): Int = timestampMs.hashCode() * 31 + rms.hashCode()
+    override fun hashCode(): Int {
+        var result = timestampMs.hashCode()
+        result = 31 * result + rms.hashCode()
+        result = 31 * result + leftDb.hashCode()
+        result = 31 * result + rightDb.hashCode()
+        return result
+    }
 }

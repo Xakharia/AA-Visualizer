@@ -41,6 +41,7 @@ class ExampleUnitTest {
     fun fpsOptionsAndColorSchemesAreValid() {
         assertEquals(listOf(15, 25, 30, 60), ALLOWED_FPS_OPTIONS)
         assertEquals(60, VisualizerConfig().targetFps)
+        assertEquals(VisualizerColorScheme.ALBUM_ART, VisualizerConfig().colorScheme)
         assertTrue(VisualizerConfig().glowBlur > 0.5f)
         assertTrue(VisualizerColorScheme.entries.size >= 2)
     }
@@ -87,5 +88,49 @@ class ExampleUnitTest {
         val frame = fft.processPcm16(pcm, pcm.size)
         assertTrue(frame.rms > 0.1f)
         assertTrue(frame.spectrum.any { it > 0.1f })
+    }
+
+    @Test
+    fun stereoInterleavedPcmComputesExactLeftAndRightChannelDb() {
+        val fft = FftProcessor(1024, 44100)
+        // Left channel: full-scale 1 kHz sine (~0 dBFS); Right channel: silent (-60 dBFS)
+        val pcmLeftOnly = ShortArray(1024 * 2) { idx ->
+            val frameIdx = idx / 2
+            val ch = idx % 2
+            if (ch == 0) {
+                (sin(2.0 * PI * 1000.0 * frameIdx / 44100.0) * 32767.0).toInt().toShort()
+            } else {
+                0
+            }
+        }
+        val leftFrame = fft.processInterleavedPcm16(pcmLeftOnly, pcmLeftOnly.size, channels = 2)
+        assertTrue(leftFrame.isTrueStereo)
+        assertTrue("Expected leftDb ~ 0 dB, got ${leftFrame.leftDb}", leftFrame.leftDb >= -0.5f)
+        assertEquals(-60f, leftFrame.rightDb, 0.01f)
+        assertTrue(leftFrame.leftLevel >= 0.98f)
+        assertEquals(0f, leftFrame.rightLevel, 0.001f)
+
+        // Left channel: silent (-60 dBFS); Right channel: half amplitude (-6.02 dBFS)
+        val pcmRightHalf = ShortArray(1024 * 2) { idx ->
+            val ch = idx % 2
+            if (ch == 1 && idx / 2 == 100) 16384 else 0
+        }
+        val rightFrame = fft.processInterleavedPcm16(pcmRightHalf, pcmRightHalf.size, channels = 2)
+        assertTrue(rightFrame.isTrueStereo)
+        assertEquals(-60f, rightFrame.leftDb, 0.01f)
+        assertTrue("Expected rightDb ~ -6.02 dB, got ${rightFrame.rightDb}", rightFrame.rightDb in -6.2f..-5.9f)
+        assertEquals(0f, rightFrame.leftLevel, 0.001f)
+        assertTrue("Expected rightLevel ~ 0.875, got ${rightFrame.rightLevel}", rightFrame.rightLevel in 0.86f..0.89f)
+    }
+
+    @Test
+    fun monoVisualizerBytesHonestyFlagsNonStereoAndMatchesLeftRightDb() {
+        val fft = FftProcessor(1024, 44100)
+        val fftBytes = ByteArray(128) { 10 }
+        val waveBytes = ByteArray(128) { idx -> if (idx == 0) 255.toByte() else 128.toByte() }
+        val monoFrame = fft.processFftBytes(fftBytes, waveBytes)
+        assertEquals(false, monoFrame.isTrueStereo)
+        assertEquals(monoFrame.leftDb, monoFrame.rightDb, 0.001f)
+        assertEquals(monoFrame.leftLevel, monoFrame.rightLevel, 0.001f)
     }
 }

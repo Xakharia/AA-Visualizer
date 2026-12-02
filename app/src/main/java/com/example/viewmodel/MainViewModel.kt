@@ -23,6 +23,7 @@ import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.service.AudioMonitorService
 import com.example.service.MediaSessionBridge
+import com.example.ui.visualizer.extractAlbumArtPalette
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -307,12 +308,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun extractBitmapPalette(bmp: Bitmap?): Pair<Color?, Color?> {
-        if (bmp == null) return null to null
-        val w = bmp.width
-        val h = bmp.height
-        if (w <= 0 || h <= 0) return null to null
-        val c1 = Color(bmp.getPixel(w / 3, h / 3))
-        val c2 = Color(bmp.getPixel((w * 2) / 3, (h * 2) / 3))
-        return c1 to c2
+        return extractAlbumArtPalette(bmp)
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.visualizer
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,12 +105,21 @@ fun resolveVisualizerPalette(
         VisualizerColorScheme.MONOCHROME_ICE -> VisualizerPalette(
             Color(0xFFE3F2FD), Color(0xFF90CAF9), Color(0xFF42A5F5), Color(0xFFFFFFFF)
         )
-        VisualizerColorScheme.ALBUM_ART -> VisualizerPalette(
-            albumPrimary ?: Color(config.customAccentHex),
-            albumSecondary ?: Color(0xFF7C4DFF),
-            Color(0xFF00E5FF),
-            Color(0xFFFFFFFF)
-        )
+        VisualizerColorScheme.ALBUM_ART -> {
+            val primary = albumPrimary ?: Color(config.customAccentHex)
+            val secondary = albumSecondary ?: Color(0xFF7C4DFF)
+            val tertiary = if (albumPrimary != null && albumSecondary != null) {
+                lerp(primary, secondary, 0.5f)
+            } else {
+                Color(0xFF00E5FF)
+            }
+            val highlight = if (albumPrimary != null) {
+                lerp(primary, Color.White, 0.72f)
+            } else {
+                Color(0xFFFFFFFF)
+            }
+            VisualizerPalette(primary, secondary, tertiary, highlight)
+        }
     }
     val b = config.brightness.coerceIn(0.2f, 1.0f)
     val a = config.transparency.coerceIn(0.2f, 1.0f)
@@ -119,6 +129,122 @@ fun resolveVisualizerPalette(
         tertiary = base.tertiary.copy(alpha = a) * b,
         highlight = base.highlight.copy(alpha = a) * b
     )
+}
+
+fun extractAlbumArtPalette(bmp: Bitmap?): Pair<Color?, Color?> {
+    if (bmp == null || bmp.width <= 0 || bmp.height <= 0) return null to null
+
+    val w = bmp.width
+    val h = bmp.height
+    val grid = 14
+    val bucketScore = FloatArray(12)
+    val bucketR = FloatArray(12)
+    val bucketG = FloatArray(12)
+    val bucketB = FloatArray(12)
+    val bucketWeight = FloatArray(12)
+
+    var fallbackColor: Int? = null
+    var fallbackLuma = -1f
+    val hsv = FloatArray(3)
+
+    for (gy in 0 until grid) {
+        val y = ((gy + 0.5f) * h / grid).toInt().coerceIn(0, h - 1)
+        for (gx in 0 until grid) {
+            val x = ((gx + 0.5f) * w / grid).toInt().coerceIn(0, w - 1)
+            val px = bmp.getPixel(x, y)
+            val alpha = android.graphics.Color.alpha(px)
+            if (alpha < 128) continue
+
+            val r = android.graphics.Color.red(px)
+            val g = android.graphics.Color.green(px)
+            val b = android.graphics.Color.blue(px)
+            android.graphics.Color.RGBToHSV(r, g, b, hsv)
+            val hue = hsv[0]
+            val sat = hsv[1]
+            val valBright = hsv[2]
+
+            if (valBright > fallbackLuma) {
+                fallbackLuma = valBright
+                fallbackColor = px
+            }
+
+            if (valBright < 0.14f) continue
+            val bin = ((hue / 30f).toInt()).coerceIn(0, 11)
+            val weight = (0.25f + sat * 0.75f) * (0.25f + valBright * 0.75f)
+            bucketScore[bin] += weight
+            bucketR[bin] += r * weight
+            bucketG[bin] += g * weight
+            bucketB[bin] += b * weight
+            bucketWeight[bin] += weight
+        }
+    }
+
+    var bestBin = -1
+    var bestScore = 0f
+    for (i in 0 until 12) {
+        if (bucketScore[i] > bestScore) {
+            bestScore = bucketScore[i]
+            bestBin = i
+        }
+    }
+
+    if (bestBin == -1 || bucketWeight[bestBin] <= 0f) {
+        val fb = fallbackColor ?: return null to null
+        val c1 = boostColorForVisualizer(Color(fb))
+        val hsvShift = FloatArray(3)
+        android.graphics.Color.colorToHSV(fb, hsvShift)
+        hsvShift[0] = (hsvShift[0] + 45f) % 360f
+        hsvShift[1] = hsvShift[1].coerceAtLeast(0.55f)
+        hsvShift[2] = hsvShift[2].coerceAtLeast(0.75f)
+        val c2 = Color(android.graphics.Color.HSVToColor(hsvShift))
+        return c1 to c2
+    }
+
+    val pR = (bucketR[bestBin] / bucketWeight[bestBin]).toInt().coerceIn(0, 255)
+    val pG = (bucketG[bestBin] / bucketWeight[bestBin]).toInt().coerceIn(0, 255)
+    val pB = (bucketB[bestBin] / bucketWeight[bestBin]).toInt().coerceIn(0, 255)
+    val primary = boostColorForVisualizer(Color(pR, pG, pB))
+
+    var secondBin = -1
+    var secondScore = 0f
+    for (i in 0 until 12) {
+        val dist = kotlin.math.min(kotlin.math.abs(i - bestBin), 12 - kotlin.math.abs(i - bestBin))
+        if (dist >= 2 && bucketScore[i] > secondScore) {
+            secondScore = bucketScore[i]
+            secondBin = i
+        }
+    }
+
+    val secondary = if (secondBin != -1 && bucketWeight[secondBin] > 0f && secondScore > bestScore * 0.15f) {
+        val sR = (bucketR[secondBin] / bucketWeight[secondBin]).toInt().coerceIn(0, 255)
+        val sG = (bucketG[secondBin] / bucketWeight[secondBin]).toInt().coerceIn(0, 255)
+        val sB = (bucketB[secondBin] / bucketWeight[secondBin]).toInt().coerceIn(0, 255)
+        boostColorForVisualizer(Color(sR, sG, sB))
+    } else {
+        val primaryArgb = android.graphics.Color.rgb(pR, pG, pB)
+        android.graphics.Color.colorToHSV(primaryArgb, hsv)
+        hsv[0] = (hsv[0] + 55f) % 360f
+        hsv[1] = hsv[1].coerceIn(0.60f, 1f)
+        hsv[2] = hsv[2].coerceIn(0.75f, 1f)
+        Color(android.graphics.Color.HSVToColor(hsv))
+    }
+
+    return primary to secondary
+}
+
+private fun boostColorForVisualizer(color: Color): Color {
+    val argb = android.graphics.Color.rgb(
+        (color.red * 255f).toInt().coerceIn(0, 255),
+        (color.green * 255f).toInt().coerceIn(0, 255),
+        (color.blue * 255f).toInt().coerceIn(0, 255)
+    )
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(argb, hsv)
+    if (hsv[1] > 0.12f) {
+        hsv[1] = hsv[1].coerceAtLeast(0.55f)
+    }
+    hsv[2] = hsv[2].coerceAtLeast(0.72f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
 private operator fun Color.times(factor: Float): Color =

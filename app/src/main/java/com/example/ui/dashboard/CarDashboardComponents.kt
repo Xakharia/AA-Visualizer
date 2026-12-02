@@ -406,7 +406,7 @@ fun ExpandableSeekProgressBar(
                     .weight(1f)
                     .height(48.dp)
                     .testTag("playback_progress_bar")
-                    .semantics(mergeDescendants = true) {
+                    .semantics {
                         progressBarRangeInfo = ProgressBarRangeInfo(displayedFraction, 0f..1f)
                         setProgress { target ->
                             val clamped = target.coerceIn(0f, 1f)

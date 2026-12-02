@@ -34,8 +34,8 @@ class AppContainer(private val context: Context) {
     val repository = AudioRepository(database, prefs)
 
     val analysisEngine = AudioAnalysisEngine(context)
-    val builtinPlayer = BuiltinAudioPlayer(context) { pcm, len ->
-        analysisEngine.submitInternalPcm(pcm, len)
+    val builtinPlayer = BuiltinAudioPlayer(context) { pcm, len, channels ->
+        analysisEngine.submitInternalPcm(pcm, len, channels)
     }
     val outputMonitor = AudioOutputMonitor(context)
 

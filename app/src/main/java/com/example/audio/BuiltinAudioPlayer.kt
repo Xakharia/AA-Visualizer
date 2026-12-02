@@ -26,7 +26,7 @@ import java.nio.ByteOrder
 
 class BuiltinAudioPlayer(
     private val context: Context,
-    private val onPcmFrame: (ShortArray, Int) -> Unit
+    private val onPcmFrame: (ShortArray, Int, Int) -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var playJob: Job? = null
@@ -182,14 +182,7 @@ class BuiltinAudioPlayer(
                         val shortCount = info.size / 2
                         val pcm = ShortArray(shortCount)
                         outBuf.asShortBuffer().get(pcm)
-                        if (channels >= 2) {
-                            val mono = ShortArray(shortCount / channels) { idx ->
-                                pcm[idx * channels]
-                            }
-                            onPcmFrame(mono, mono.size)
-                        } else {
-                            onPcmFrame(pcm, shortCount)
-                        }
+                        onPcmFrame(pcm, shortCount, channels.coerceAtLeast(1))
                         track.write(pcm, 0, shortCount)
                         _playbackState.value = _playbackState.value.copy(
                             positionMs = info.presentationTimeUs / 1000L,

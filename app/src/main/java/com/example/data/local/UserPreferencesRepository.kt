@@ -75,7 +75,7 @@ class UserPreferencesRepository(private val context: Context) {
             styleIndex = prefs[Keys.STYLE_INDEX] ?: 0,
             colorScheme = prefs[Keys.COLOR_SCHEME]?.let {
                 runCatching { VisualizerColorScheme.valueOf(it) }.getOrNull()
-            } ?: VisualizerColorScheme.CYBER_CYAN,
+            } ?: VisualizerColorScheme.ALBUM_ART,
             backgroundHex = prefs[Keys.BACKGROUND_HEX] ?: 0xFF070911,
             useOledBlackBg = prefs[Keys.OLED_BG] ?: false,
             showAlbumArtBg = prefs[Keys.ALBUM_ART_BG] ?: true,

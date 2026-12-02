@@ -374,6 +374,7 @@ fun AAVisualizerRoot(
                             config = config,
                             frame = frame,
                             playback = playback,
+                            albumColors = albumColors,
                             screensaverPreview = screensaverPreview,
                             onSetScreensaverPreview = viewModel::setScreensaverPreview,
                             onSelectInputSource = viewModel::switchInputSource,

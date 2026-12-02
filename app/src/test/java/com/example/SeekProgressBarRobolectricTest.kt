@@ -1,5 +1,9 @@
 package com.example
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
@@ -12,8 +16,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import com.example.model.VisualizerColorScheme
+import com.example.model.VisualizerConfig
 import com.example.ui.dashboard.ExpandableSeekProgressBar
 import com.example.ui.theme.AAVisualizerTheme
+import com.example.ui.visualizer.extractAlbumArtPalette
+import com.example.ui.visualizer.resolveVisualizerPalette
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +37,27 @@ class SeekProgressBarRobolectricTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun `album art palette extractor picks distinct vibrant colors and applies to default scheme`() {
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint()
+        paint.color = AndroidColor.rgb(220, 40, 60) // Crimson red left half
+        canvas.drawRect(0f, 0f, 40f, 64f, paint)
+        paint.color = AndroidColor.rgb(20, 180, 235) // Cyan blue right half
+        canvas.drawRect(40f, 0f, 64f, 64f, paint)
+
+        val (primary, secondary) = extractAlbumArtPalette(bmp)
+        assertNotNull(primary)
+        assertNotNull(secondary)
+        assertNotEquals(primary, secondary)
+
+        val cfg = VisualizerConfig()
+        val resolved = resolveVisualizerPalette(cfg, primary, secondary)
+        assertTrue(cfg.colorScheme == VisualizerColorScheme.ALBUM_ART)
+        assertNotEquals(resolved.primary, resolved.secondary)
+    }
 
     @Test
     fun `progress bar expands on touch seeks forward and backward and collapses after 5 seconds`() {

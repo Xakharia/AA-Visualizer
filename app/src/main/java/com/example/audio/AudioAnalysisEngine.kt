@@ -51,9 +51,15 @@ class AudioAnalysisEngine(private val context: Context) {
     private var audioRecord: AudioRecord? = null
     private var mediaProjection: MediaProjection? = null
 
-    fun submitInternalPcm(pcm: ShortArray, length: Int) {
+    fun submitInternalPcm(pcm: ShortArray, length: Int, channels: Int = 1) {
         if (_activeSource.value == AudioInputSource.LOCAL_FILE) {
-            _analysisFrame.value = fftProcessor.processPcm16(pcm, length, sensitivity, frequencyTilt)
+            _analysisFrame.value = fftProcessor.processInterleavedPcm16(
+                pcm = pcm,
+                length = length,
+                channels = channels,
+                sensitivity = sensitivity,
+                frequencyTilt = frequencyTilt
+            )
         }
     }
 
@@ -103,9 +109,9 @@ class AudioAnalysisEngine(private val context: Context) {
             }
             visualizer = vis
             _statusText.value = if (targetSession > 0) {
-                "Visualizer attached to Session $targetSession"
+                "Session $targetSession Active (Mono API)"
             } else {
-                "Visualizer attached to Output Mix"
+                "Output Mix Active (Mono API)"
             }
             captureJob = scope.launch {
                 val fft = ByteArray(vis.captureSize)
@@ -149,34 +155,56 @@ class AudioAnalysisEngine(private val context: Context) {
                 .build()
 
             val sampleRate = 44100
-            val minBuf = AudioRecord.getMinBufferSize(
+            var channelCount = 2
+            var channelMask = AudioFormat.CHANNEL_IN_STEREO
+            var minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
+                channelMask,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
+            )
+            if (minBuf <= 0) {
+                channelCount = 1
+                channelMask = AudioFormat.CHANNEL_IN_MONO
+                minBuf = AudioRecord.getMinBufferSize(
+                    sampleRate,
+                    channelMask,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+            }
+            val safeMinBuf = minBuf.coerceAtLeast(2048 * channelCount)
 
             val record = AudioRecord.Builder()
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .setChannelMask(channelMask)
                         .build()
                 )
-                .setBufferSizeInBytes(minBuf * 2)
+                .setBufferSizeInBytes(safeMinBuf * 2)
                 .setAudioPlaybackCaptureConfig(config)
                 .build()
 
             audioRecord = record
             record.startRecording()
-            _statusText.value = "Internal Audio Capture (AudioPlaybackCapture) Active"
+            _statusText.value = if (channelCount == 2) {
+                "Internal Audio Capture (True Stereo L/R) Active"
+            } else {
+                "Internal Audio Capture (Mono) Active"
+            }
 
             captureJob = scope.launch(Dispatchers.IO) {
-                val buf = ShortArray(1024)
+                val buf = ShortArray(1024 * channelCount)
                 while (isActive) {
                     val read = record.read(buf, 0, buf.size)
                     if (read > 0) {
-                        _analysisFrame.value = fftProcessor.processPcm16(buf, read, sensitivity, frequencyTilt)
+                        _analysisFrame.value = fftProcessor.processInterleavedPcm16(
+                            pcm = buf,
+                            length = read,
+                            channels = channelCount,
+                            sensitivity = sensitivity,
+                            frequencyTilt = frequencyTilt
+                        )
                     }
                 }
             }
@@ -194,29 +222,62 @@ class AudioAnalysisEngine(private val context: Context) {
         }
         runCatching {
             val sampleRate = 44100
-            val minBuf = AudioRecord.getMinBufferSize(
+            var channelCount = 2
+            var channelMask = AudioFormat.CHANNEL_IN_STEREO
+            var minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
+                channelMask,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
+            ).coerceAtLeast(4096)
 
-            val record = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2
-            )
+            var record = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    channelMask,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2
+                )
+            }.getOrNull()
+
+            if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { record?.release() }
+                channelCount = 1
+                channelMask = AudioFormat.CHANNEL_IN_MONO
+                minBuf = AudioRecord.getMinBufferSize(
+                    sampleRate,
+                    channelMask,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(2048)
+                record = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    channelMask,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2
+                )
+            }
+
             audioRecord = record
             record.startRecording()
-            _statusText.value = "Microphone AudioRecord FFT Active"
+            _statusText.value = if (channelCount == 2) {
+                "Microphone Stereo AudioRecord FFT Active"
+            } else {
+                "Microphone Mono AudioRecord FFT Active"
+            }
 
             captureJob = scope.launch(Dispatchers.IO) {
-                val buf = ShortArray(1024)
+                val buf = ShortArray(1024 * channelCount)
                 while (isActive) {
                     val read = record.read(buf, 0, buf.size)
                     if (read > 0) {
-                        _analysisFrame.value = fftProcessor.processPcm16(buf, read, sensitivity, frequencyTilt)
+                        _analysisFrame.value = fftProcessor.processInterleavedPcm16(
+                            pcm = buf,
+                            length = read,
+                            channels = channelCount,
+                            sensitivity = sensitivity,
+                            frequencyTilt = frequencyTilt
+                        )
                     }
                 }
             }

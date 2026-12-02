@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +49,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +63,7 @@ import com.example.model.AppThemeStyle
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.PlaybackMetadata
+import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.AccentPaletteOptions
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -79,6 +80,7 @@ fun SettingsAndToolsScreen(
     config: VisualizerConfig,
     frame: AudioAnalysisFrame,
     playback: PlaybackMetadata,
+    albumColors: Pair<Color?, Color?> = null to null,
     screensaverPreview: Boolean,
     onSetScreensaverPreview: (Boolean) -> Unit,
     onSelectInputSource: (AudioInputSource) -> Unit,
@@ -125,6 +127,7 @@ fun SettingsAndToolsScreen(
             frame = frame,
             config = config,
             playback = playback,
+            albumColors = albumColors,
             onDismiss = { onSetScreensaverPreview(false) }
         )
         return
@@ -187,6 +190,66 @@ fun SettingsAndToolsScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Personalization & Visual Style", style = MaterialTheme.typography.titleMedium)
+
+                val matchSongArt = config.colorScheme == VisualizerColorScheme.ALBUM_ART
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Match Colors to Song Artwork", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Automatically adapts visualizer palettes from the active external player cover image.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = matchSongArt,
+                        onCheckedChange = { enabled ->
+                            onUpdateConfig {
+                                it.copy(
+                                    colorScheme = if (enabled) VisualizerColorScheme.ALBUM_ART
+                                    else VisualizerColorScheme.CYBER_CYAN
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("match_artwork_palette_switch")
+                    )
+                }
+
+                if (matchSongArt && (albumColors.first != null || albumColors.second != null)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Active Song Colors:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        albumColors.first?.let { c ->
+                            Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(c))
+                        }
+                        albumColors.second?.let { c ->
+                            Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(c))
+                        }
+                    }
+                }
+
+                Text("Visualizer Color Palette", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(VisualizerColorScheme.entries) { scheme ->
+                        FilterChip(
+                            selected = config.colorScheme == scheme,
+                            onClick = { onUpdateConfig { it.copy(colorScheme = scheme) } },
+                            label = { Text(scheme.label) },
+                            modifier = Modifier.testTag("color_scheme_${scheme.name}")
+                        )
+                    }
+                }
+
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(AppThemeStyle.entries) { style ->
                         FilterChip(
@@ -328,6 +391,7 @@ private fun ScreensaverPreviewOverlay(
     frame: AudioAnalysisFrame,
     config: VisualizerConfig,
     playback: PlaybackMetadata,
+    albumColors: Pair<Color?, Color?>,
     onDismiss: () -> Unit
 ) {
     var phase by remember { mutableFloatStateOf(0f) }
@@ -338,17 +402,15 @@ private fun ScreensaverPreviewOverlay(
 
     LaunchedEffect(config.animationSpeed, config.targetFps) {
         val fps = config.targetFps.coerceIn(15, 60)
-        val intervalNs = 1_000_000_000L / fps
-        var lastTickNs = 0L
+        val intervalMs = (1000L / fps).coerceAtLeast(16L)
+        var lastTickNs = System.nanoTime()
         while (true) {
-            withFrameNanos { nowNs ->
-                if (lastTickNs == 0L || nowNs - lastTickNs >= intervalNs) {
-                    val dtSec = if (lastTickNs == 0L) (1f / fps) else ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
-                    lastTickNs = nowNs
-                    phase += dtSec * config.animationSpeed
-                    renderedFrame = latestFrame
-                }
-            }
+            delay(intervalMs)
+            val nowNs = System.nanoTime()
+            val dtSec = ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+            lastTickNs = nowNs
+            phase += dtSec * config.animationSpeed
+            renderedFrame = latestFrame
         }
     }
     LaunchedEffect(Unit) {
@@ -372,6 +434,8 @@ private fun ScreensaverPreviewOverlay(
             config = oledCfg,
             phase = phase,
             peaks = peaks,
+            albumPrimary = albumColors.first,
+            albumSecondary = albumColors.second,
             modifier = Modifier.fillMaxSize()
         )
         Column(modifier = Modifier.align(Alignment.TopStart).padding(28.dp)) {

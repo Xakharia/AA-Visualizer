@@ -385,48 +385,31 @@ internal fun DrawScope.drawAutoMinimal(
 private fun updateStereoState(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
-    intensity: Float,
     isGlowPass: Boolean
 ): StereoLevels {
-    val wave = frame.waveform
-    var leftWave = 0f
-    var rightWave = 0f
-    val half = wave.size / 2
-    if (half > 0) {
-        for (i in 0 until half) {
-            leftWave += kotlin.math.abs(wave[i])
-            rightWave += kotlin.math.abs(wave[i + half])
-        }
-        leftWave /= half
-        rightWave /= half
-    }
-
-    val spec = frame.spectrum
-    var oddEnergy = 0f
-    var evenEnergy = 0f
-    for (i in spec.indices) {
-        if (i % 2 == 0) evenEnergy += spec[i] else oddEnergy += spec[i]
-    }
-    val binsHalf = (spec.size / 2).coerceAtLeast(1)
-    evenEnergy /= binsHalf
-    oddEnergy /= binsHalf
-
-    val gain = intensity.coerceIn(0.45f, 1.85f)
-    val leftRaw = ((frame.rms * 0.45f + frame.bass * 0.35f + evenEnergy * 0.30f + leftWave * 0.35f) * gain)
-        .coerceIn(0.02f, 1f)
-    val rightRaw = ((frame.rms * 0.45f + frame.mid * 0.25f + frame.treble * 0.20f + oddEnergy * 0.30f + rightWave * 0.35f) * gain)
-        .coerceIn(0.02f, 1f)
+    val leftRaw = frame.leftLevel.coerceIn(0f, 1f)
+    val rightRaw = frame.rightLevel.coerceIn(0f, 1f)
 
     if (peaks.size < 68) {
-        return StereoLevels(leftRaw, rightRaw, leftRaw, rightRaw, leftRaw, rightRaw)
+        return StereoLevels(
+            left = leftRaw,
+            right = rightRaw,
+            leftPeak = leftRaw,
+            rightPeak = rightRaw,
+            leftNeedle = leftRaw,
+            rightNeedle = rightRaw,
+            leftDb = frame.leftDb,
+            rightDb = frame.rightDb,
+            isTrueStereo = frame.isTrueStereo
+        )
     }
 
     if (!isGlowPass) {
         peaks[64] = if (leftRaw >= peaks[64]) leftRaw else (peaks[64] - 0.012f).coerceAtLeast(leftRaw)
         peaks[65] = if (rightRaw >= peaks[65]) rightRaw else (peaks[65] - 0.012f).coerceAtLeast(rightRaw)
 
-        val lAttack = if (leftRaw > peaks[66]) 0.34f else 0.16f
-        val rAttack = if (rightRaw > peaks[67]) 0.34f else 0.16f
+        val lAttack = if (leftRaw > peaks[66]) 0.38f else 0.18f
+        val rAttack = if (rightRaw > peaks[67]) 0.38f else 0.18f
         peaks[66] = (peaks[66] + (leftRaw - peaks[66]) * lAttack).coerceIn(0f, 1f)
         peaks[67] = (peaks[67] + (rightRaw - peaks[67]) * rAttack).coerceIn(0f, 1f)
     }
@@ -437,7 +420,10 @@ private fun updateStereoState(
         leftPeak = peaks[64].coerceIn(0f, 1f),
         rightPeak = peaks[65].coerceIn(0f, 1f),
         leftNeedle = peaks[66].coerceIn(0f, 1f),
-        rightNeedle = peaks[67].coerceIn(0f, 1f)
+        rightNeedle = peaks[67].coerceIn(0f, 1f),
+        leftDb = frame.leftDb,
+        rightDb = frame.rightDb,
+        isTrueStereo = frame.isTrueStereo
     )
 }
 
@@ -447,25 +433,38 @@ private data class StereoLevels(
     val leftPeak: Float,
     val rightPeak: Float,
     val leftNeedle: Float,
-    val rightNeedle: Float
+    val rightNeedle: Float,
+    val leftDb: Float,
+    val rightDb: Float,
+    val isTrueStereo: Boolean
 )
+
+private fun formatDbReadout(db: Float): String {
+    return if (db <= -59.5f) {
+        "-∞ dB"
+    } else if (db >= -0.05f) {
+        "0.0 dB"
+    } else {
+        String.format(java.util.Locale.US, "%.1f dB", db)
+    }
+}
 
 internal fun DrawScope.drawStereoLedVertical(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
-    intensity: Float,
+    @Suppress("UNUSED_PARAMETER") intensity: Float,
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoState(frame, peaks, isGlowPass)
     val segCount = 16
-    val redLedStart = segCount - 2 // Top 2 LEDs in red
+    val redLedStart = segCount - 2 // Top 2 LEDs in red (-6 dB .. 0 dB at 3 dB/LED)
 
     val minDim = min(size.width, size.height)
-    val meterHeight = size.height * 0.72f
-    val meterTop = size.height * 0.11f
-    val colWidth = (minDim * 0.15f).coerceIn(24f, size.width * 0.24f)
-    val colGap = (minDim * 0.08f).coerceIn(14f, size.width * 0.14f)
+    val meterHeight = size.height * 0.66f
+    val meterTop = size.height * 0.13f
+    val colWidth = (minDim * 0.14f).coerceIn(24f, size.width * 0.22f)
+    val colGap = (minDim * 0.12f).coerceIn(28f, size.width * 0.18f)
     val totalWidth = colWidth * 2f + colGap
     val startX = (size.width - totalWidth) / 2f
 
@@ -475,6 +474,7 @@ internal fun DrawScope.drawStereoLedVertical(
 
     val levels = floatArrayOf(stereo.left, stereo.right)
     val peakVals = floatArrayOf(stereo.leftPeak, stereo.rightPeak)
+    val dbs = floatArrayOf(stereo.leftDb, stereo.rightDb)
     val labels = arrayOf("L", "R")
 
     val blueBright = Color(0xFF29B6F6)
@@ -482,6 +482,27 @@ internal fun DrawScope.drawStereoLedVertical(
     val blueOff = Color(0xFF0D2345).copy(alpha = 0.34f)
     val redBright = Color(0xFFFF2A4B)
     val redOff = Color(0xFF470C16).copy(alpha = 0.34f)
+
+    if (!isGlowPass) {
+        val modePaint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            color = if (stereo.isTrueStereo) {
+                android.graphics.Color.argb(215, 92, 225, 230)
+            } else {
+                android.graphics.Color.argb(190, 255, 196, 112)
+            }
+            textSize = (minDim * 0.028f).coerceIn(16f, 24f)
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+        }
+        drawContext.canvas.nativeCanvas.drawText(
+            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "MONO MIX (OS API)",
+            size.width / 2f,
+            meterTop - 22f,
+            modePaint
+        )
+    }
 
     for (ch in 0..1) {
         val x = startX + ch * (colWidth + colGap)
@@ -501,13 +522,14 @@ internal fun DrawScope.drawStereoLedVertical(
             )
         }
 
-        val litCount = (levels[ch] * segCount).toInt().coerceIn(0, segCount)
+        val litCount = kotlin.math.round(levels[ch] * segCount).toInt().coerceIn(0, segCount)
+        val hasPeak = peakVals[ch] > 0.01f
         val peakSeg = (peakVals[ch] * (segCount - 1)).toInt().coerceIn(0, segCount - 1)
 
         for (s in 0 until segCount) {
             val y = meterTop + meterHeight - (s + 1) * segHeight - s * segGap
             val isRedZone = s >= redLedStart
-            val isLit = s < litCount || s == peakSeg
+            val isLit = s < litCount || (hasPeak && s == peakSeg)
 
             if (isGlowPass && !isLit) continue
 
@@ -534,16 +556,39 @@ internal fun DrawScope.drawStereoLedVertical(
         if (!isGlowPass) {
             val labelPaint = android.graphics.Paint().apply {
                 isAntiAlias = true
-                color = android.graphics.Color.argb(220, 185, 210, 245)
-                textSize = (minDim * 0.042f).coerceIn(22f, 36f)
+                color = android.graphics.Color.argb(230, 195, 220, 250)
+                textSize = (minDim * 0.036f).coerceIn(18f, 30f)
                 textAlign = android.graphics.Paint.Align.CENTER
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             }
+            val labelText = "${labels[ch]}  ${formatDbReadout(dbs[ch])}"
             drawContext.canvas.nativeCanvas.drawText(
-                labels[ch],
+                labelText,
                 x + colWidth / 2f,
-                meterTop + meterHeight + labelPaint.textSize + 14f,
+                meterTop + meterHeight + labelPaint.textSize + 16f,
                 labelPaint
+            )
+        }
+    }
+
+    if (!isGlowPass) {
+        val tickPaint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.argb(175, 160, 185, 220)
+            textSize = (minDim * 0.025f).coerceIn(14f, 22f)
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val tickDbs = intArrayOf(0, -6, -12, -24, -36, -48)
+        val centerX = size.width / 2f
+        for (tick in tickDbs) {
+            val norm = ((tick + 48f) / 48f).coerceIn(0f, 1f)
+            val tickY = meterTop + meterHeight - norm * meterHeight + tickPaint.textSize * 0.35f
+            drawContext.canvas.nativeCanvas.drawText(
+                tick.toString(),
+                centerX,
+                tickY,
+                tickPaint
             )
         }
     }
@@ -552,22 +597,23 @@ internal fun DrawScope.drawStereoLedVertical(
 internal fun DrawScope.drawStereoLedHorizontal(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
-    intensity: Float,
+    @Suppress("UNUSED_PARAMETER") intensity: Float,
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoState(frame, peaks, isGlowPass)
     val segCount = 18
     val redLedStart = segCount - 2 // Top (rightmost) 2 LEDs in red
 
     val minDim = min(size.width, size.height)
-    val labelMargin = (minDim * 0.07f).coerceIn(28f, 52f)
-    val meterWidth = (size.width * 0.78f - labelMargin).coerceAtLeast(120f)
-    val meterLeft = (size.width - meterWidth) / 2f + labelMargin * 0.35f
-    val rowHeight = (minDim * 0.13f).coerceIn(22f, size.height * 0.22f)
+    val labelMargin = (minDim * 0.065f).coerceIn(26f, 46f)
+    val dbMargin = (minDim * 0.17f).coerceIn(74f, 120f)
+    val meterWidth = (size.width * 0.86f - labelMargin - dbMargin).coerceAtLeast(110f)
+    val meterLeft = (size.width - meterWidth - dbMargin + labelMargin) / 2f
+    val rowHeight = (minDim * 0.125f).coerceIn(22f, size.height * 0.21f)
     val rowGap = (minDim * 0.07f).coerceIn(14f, size.height * 0.14f)
     val totalHeight = rowHeight * 2f + rowGap
-    val startY = (size.height - totalHeight) / 2f
+    val startY = (size.height - totalHeight) / 2f + minDim * 0.02f
 
     val segGap = (meterWidth * 0.012f).coerceIn(3f, 8f)
     val segWidth = (meterWidth - segGap * (segCount - 1)) / segCount
@@ -575,6 +621,7 @@ internal fun DrawScope.drawStereoLedHorizontal(
 
     val levels = floatArrayOf(stereo.left, stereo.right)
     val peakVals = floatArrayOf(stereo.leftPeak, stereo.rightPeak)
+    val dbs = floatArrayOf(stereo.leftDb, stereo.rightDb)
     val labels = arrayOf("L", "R")
 
     val blueBright = Color(0xFF29B6F6)
@@ -582,6 +629,27 @@ internal fun DrawScope.drawStereoLedHorizontal(
     val blueOff = Color(0xFF0D2345).copy(alpha = 0.34f)
     val redBright = Color(0xFFFF2A4B)
     val redOff = Color(0xFF470C16).copy(alpha = 0.34f)
+
+    if (!isGlowPass) {
+        val modePaint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            color = if (stereo.isTrueStereo) {
+                android.graphics.Color.argb(215, 92, 225, 230)
+            } else {
+                android.graphics.Color.argb(190, 255, 196, 112)
+            }
+            textSize = (minDim * 0.028f).coerceIn(16f, 24f)
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+        }
+        drawContext.canvas.nativeCanvas.drawText(
+            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "MONO MIX (OS API)",
+            size.width / 2f,
+            startY - 26f,
+            modePaint
+        )
+    }
 
     for (ch in 0..1) {
         val y = startY + ch * (rowHeight + rowGap)
@@ -601,13 +669,14 @@ internal fun DrawScope.drawStereoLedHorizontal(
             )
         }
 
-        val litCount = (levels[ch] * segCount).toInt().coerceIn(0, segCount)
+        val litCount = kotlin.math.round(levels[ch] * segCount).toInt().coerceIn(0, segCount)
+        val hasPeak = peakVals[ch] > 0.01f
         val peakSeg = (peakVals[ch] * (segCount - 1)).toInt().coerceIn(0, segCount - 1)
 
         for (s in 0 until segCount) {
             val x = meterLeft + s * (segWidth + segGap)
             val isRedZone = s >= redLedStart
-            val isLit = s < litCount || s == peakSeg
+            val isLit = s < litCount || (hasPeak && s == peakSeg)
 
             if (isGlowPass && !isLit) continue
 
@@ -634,16 +703,34 @@ internal fun DrawScope.drawStereoLedHorizontal(
         if (!isGlowPass) {
             val labelPaint = android.graphics.Paint().apply {
                 isAntiAlias = true
-                color = android.graphics.Color.argb(220, 185, 210, 245)
-                textSize = (minDim * 0.044f).coerceIn(22f, 36f)
+                color = android.graphics.Color.argb(230, 195, 220, 250)
+                textSize = (minDim * 0.042f).coerceIn(20f, 34f)
                 textAlign = android.graphics.Paint.Align.RIGHT
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             }
             drawContext.canvas.nativeCanvas.drawText(
                 labels[ch],
-                meterLeft - 22f,
+                meterLeft - 20f,
                 y + rowHeight * 0.65f,
                 labelPaint
+            )
+
+            val dbPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                color = if (dbs[ch] >= -6f) {
+                    android.graphics.Color.argb(240, 255, 82, 102)
+                } else {
+                    android.graphics.Color.argb(230, 195, 220, 250)
+                }
+                textSize = (minDim * 0.032f).coerceIn(16f, 26f)
+                textAlign = android.graphics.Paint.Align.LEFT
+                typeface = android.graphics.Typeface.MONOSPACE
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                formatDbReadout(dbs[ch]),
+                meterLeft + meterWidth + 20f,
+                y + rowHeight * 0.64f,
+                dbPaint
             )
         }
     }
@@ -652,11 +739,11 @@ internal fun DrawScope.drawStereoLedHorizontal(
 internal fun DrawScope.drawAnalogStereoVu(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
-    intensity: Float,
+    @Suppress("UNUSED_PARAMETER") intensity: Float,
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoState(frame, peaks, isGlowPass)
     if (!isGlowPass) {
         drawRect(color = Color(0xFF090A0D))
     }
@@ -665,13 +752,34 @@ internal fun DrawScope.drawAnalogStereoVu(
     val centerGap = (size.width * 0.065f).coerceIn(26f, 80f)
     val dialDiameter = min(
         (size.width - paddingX * 2f - centerGap) / 2f,
-        size.height * 0.86f
+        size.height * 0.80f
     ).coerceAtLeast(80f)
     val outerR = dialDiameter * 0.56f
-    val centerY = size.height * 0.62f
+    val centerY = size.height * 0.60f
     val halfSpan = dialDiameter * 0.50f + centerGap * 0.5f
     val leftPivot = Offset(size.width * 0.5f - halfSpan, centerY)
     val rightPivot = Offset(size.width * 0.5f + halfSpan, centerY)
+
+    if (!isGlowPass) {
+        val modePaint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            color = if (stereo.isTrueStereo) {
+                android.graphics.Color.argb(210, 255, 198, 92)
+            } else {
+                android.graphics.Color.argb(185, 210, 175, 130)
+            }
+            textSize = (outerR * 0.085f).coerceIn(14f, 22f)
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+        }
+        drawContext.canvas.nativeCanvas.drawText(
+            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "MONO MIX (OS API)",
+            size.width * 0.5f,
+            (centerY - outerR - 14f).coerceAtLeast(28f),
+            modePaint
+        )
+    }
 
     // Center glowing amber-red indicator lamp between the two arched meters
     val lampCenter = Offset(size.width * 0.5f, centerY - outerR * 0.28f)
@@ -706,6 +814,8 @@ internal fun DrawScope.drawAnalogStereoVu(
         pivot = leftPivot,
         outerR = outerR,
         needleLevel = stereo.leftNeedle,
+        channelTag = "L",
+        channelDb = stereo.leftDb,
         isGlowPass = isGlowPass,
         glow = glow
     )
@@ -713,6 +823,8 @@ internal fun DrawScope.drawAnalogStereoVu(
         pivot = rightPivot,
         outerR = outerR,
         needleLevel = stereo.rightNeedle,
+        channelTag = "R",
+        channelDb = stereo.rightDb,
         isGlowPass = isGlowPass,
         glow = glow
     )
@@ -722,6 +834,8 @@ private fun DrawScope.drawSingleAnalogDial(
     pivot: Offset,
     outerR: Float,
     needleLevel: Float,
+    channelTag: String,
+    channelDb: Float,
     isGlowPass: Boolean,
     glow: Float
 ) {
@@ -900,5 +1014,20 @@ private fun DrawScope.drawSingleAnalogDial(
         cap = StrokeCap.Round
     )
     drawContext.canvas.restore()
+
+    // Exact channel + dB readout below the bezel
+    val dbReadoutPaint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.argb(235, 255, 206, 110)
+        textSize = (outerR * 0.105f).coerceIn(16f, 28f)
+        textAlign = android.graphics.Paint.Align.CENTER
+        typeface = android.graphics.Typeface.MONOSPACE
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "$channelTag  ${formatDbReadout(channelDb)}",
+        pivot.x,
+        pivot.y + dbReadoutPaint.textSize * 0.85f,
+        dbReadoutPaint
+    )
 }
 

@@ -65,7 +65,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -136,17 +135,15 @@ fun VisualizerScreen(
 
     LaunchedEffect(config.animationSpeed, config.targetFps) {
         val fps = config.targetFps.coerceIn(15, 60)
-        val intervalNs = 1_000_000_000L / fps
-        var lastTickNs = 0L
+        val intervalMs = (1000L / fps).coerceAtLeast(16L)
+        var lastTickNs = System.nanoTime()
         while (true) {
-            withFrameNanos { nowNs ->
-                if (lastTickNs == 0L || nowNs - lastTickNs >= intervalNs) {
-                    val dtSec = if (lastTickNs == 0L) (1f / fps) else ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
-                    lastTickNs = nowNs
-                    phase += dtSec * config.animationSpeed
-                    renderedFrame = latestFrame
-                }
-            }
+            delay(intervalMs)
+            val nowNs = System.nanoTime()
+            val dtSec = ((nowNs - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+            lastTickNs = nowNs
+            phase += dtSec * config.animationSpeed
+            renderedFrame = latestFrame
         }
     }
 
