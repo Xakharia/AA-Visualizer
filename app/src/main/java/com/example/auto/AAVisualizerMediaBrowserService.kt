@@ -8,10 +8,12 @@ import android.media.MediaMetadata
 import android.media.browse.MediaBrowser
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Bundle
 import android.service.media.MediaBrowserService
 import com.example.AAVisualizerApp
 import com.example.MainActivity
+import com.example.audio.LocalAudioLibrary
 import com.example.model.AudioInputSource
 import com.example.model.PlaybackMetadata
 import com.example.model.PlaybackStatus
@@ -26,8 +28,8 @@ import kotlinx.coroutines.launch
 /**
  * Android Auto MediaBrowserService integration.
  * Allows Android Auto (including sideloaded / Unknown Sources builds) to discover AA Visualizer
- * in the car launcher, display synced track metadata and album art, and forward transport controls
- * to either external players or the built-in local audio player.
+ * in the car launcher, mirror external music players, browse and play local audio files,
+ * and forward transport controls.
  */
 class AAVisualizerMediaBrowserService : MediaBrowserService() {
 
@@ -69,11 +71,31 @@ class AAVisualizerMediaBrowserService : MediaBrowserService() {
                 }
 
                 override fun onSkipToNext() {
-                    MediaSessionBridge.skipNext()
+                    if (isLocalPlayerActive()) {
+                        val next = LocalAudioLibrary.nextTrack(
+                            this@AAVisualizerMediaBrowserService,
+                            app.container.builtinPlayer.currentUri
+                        )
+                        if (next != null) {
+                            playLocalTrackUri(Uri.parse(next.uriString))
+                        }
+                    } else {
+                        MediaSessionBridge.skipNext()
+                    }
                 }
 
                 override fun onSkipToPrevious() {
-                    MediaSessionBridge.skipPrev()
+                    if (isLocalPlayerActive()) {
+                        val prev = LocalAudioLibrary.previousTrack(
+                            this@AAVisualizerMediaBrowserService,
+                            app.container.builtinPlayer.currentUri
+                        )
+                        if (prev != null) {
+                            playLocalTrackUri(Uri.parse(prev.uriString))
+                        }
+                    } else {
+                        MediaSessionBridge.skipPrev()
+                    }
                 }
 
                 override fun onSeekTo(pos: Long) {
@@ -92,10 +114,16 @@ class AAVisualizerMediaBrowserService : MediaBrowserService() {
                                 startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
                         }
-                        mediaId?.startsWith("session:") == true -> {
-                            val pkg = mediaId.removePrefix("session:")
+                        mediaId?.startsWith(PREFIX_SESSION) == true -> {
+                            val pkg = mediaId.removePrefix(PREFIX_SESSION)
                             MediaSessionBridge.selectMediaApp(this@AAVisualizerMediaBrowserService, pkg)
                             onPlay()
+                        }
+                        mediaId?.startsWith(PREFIX_LOCAL) == true -> {
+                            val uriStr = mediaId.removePrefix(PREFIX_LOCAL)
+                            runCatching { Uri.parse(uriStr) }.getOrNull()?.let { uri ->
+                                playLocalTrackUri(uri)
+                            }
                         }
                         else -> onPlay()
                     }
@@ -154,7 +182,21 @@ class AAVisualizerMediaBrowserService : MediaBrowserService() {
                         MediaDescription.Builder()
                             .setMediaId(NODE_SESSIONS)
                             .setTitle("Media Sessions")
-                            .setSubtitle("Switch active audio player")
+                            .setSubtitle("Mirror & control external music apps")
+                            .build(),
+                        MediaBrowser.MediaItem.FLAG_BROWSABLE
+                    )
+                )
+                val localCount = LocalAudioLibrary.listTracks(this).size
+                items.add(
+                    MediaBrowser.MediaItem(
+                        MediaDescription.Builder()
+                            .setMediaId(NODE_LOCAL_AUDIO)
+                            .setTitle("Local Audio")
+                            .setSubtitle(
+                                if (localCount > 0) "$localCount track${if (localCount == 1) "" else "s"} on phone"
+                                else "Add local audio files on phone"
+                            )
                             .build(),
                         MediaBrowser.MediaItem.FLAG_BROWSABLE
                     )
@@ -192,9 +234,9 @@ class AAVisualizerMediaBrowserService : MediaBrowserService() {
                         )
                     )
                 } else {
-                    sessions.take(10).forEach { session ->
+                    sessions.take(15).forEach { session ->
                         val descBuilder = MediaDescription.Builder()
-                            .setMediaId("session:${session.packageName}")
+                            .setMediaId("$PREFIX_SESSION${session.packageName}")
                             .setTitle(session.appLabel)
                             .setSubtitle("${session.title} — ${session.status.label}")
                         session.artworkBytes?.let { bytes ->
@@ -211,13 +253,52 @@ class AAVisualizerMediaBrowserService : MediaBrowserService() {
                     }
                 }
             }
+            NODE_LOCAL_AUDIO -> {
+                val tracks = LocalAudioLibrary.listTracks(this)
+                if (tracks.isEmpty()) {
+                    items.add(
+                        MediaBrowser.MediaItem(
+                            MediaDescription.Builder()
+                                .setMediaId(MEDIA_OPEN_PHONE_APP)
+                                .setTitle("No Local Tracks Added")
+                                .setSubtitle("Open AA Visualizer on your phone and add local audio files")
+                                .build(),
+                            MediaBrowser.MediaItem.FLAG_PLAYABLE
+                        )
+                    )
+                } else {
+                    tracks.take(60).forEach { track ->
+                        items.add(
+                            MediaBrowser.MediaItem(
+                                MediaDescription.Builder()
+                                    .setMediaId("$PREFIX_LOCAL${track.uriString}")
+                                    .setTitle(track.title)
+                                    .setSubtitle(track.artist)
+                                    .setDescription(track.album)
+                                    .build(),
+                                MediaBrowser.MediaItem.FLAG_PLAYABLE
+                            )
+                        )
+                    }
+                }
+            }
         }
 
         result.sendResult(items)
     }
 
+    private fun playLocalTrackUri(uri: Uri) {
+        scope.launch {
+            app.container.repository.setAudioInputSource(AudioInputSource.LOCAL_FILE)
+            app.container.analysisEngine.switchSource(AudioInputSource.LOCAL_FILE)
+            app.container.builtinPlayer.playLocalFile(uri)
+            notifyChildrenChanged(NODE_LOCAL_AUDIO)
+            notifyChildrenChanged(NODE_EXTERNAL_MIRROR)
+        }
+    }
+
     private fun isLocalPlayerActive(): Boolean {
-        return app.container.analysisEngine.activeSource.value == AudioInputSource.LOCAL_FILE &&
+        return app.container.analysisEngine.activeSource.value == AudioInputSource.LOCAL_FILE ||
             app.container.currentPlayback.value.packageName == packageName
     }
 
@@ -234,7 +315,8 @@ class AAVisualizerMediaBrowserService : MediaBrowserService() {
             PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_SKIP_TO_NEXT or
             PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackState.ACTION_SEEK_TO
+            PlaybackState.ACTION_SEEK_TO or
+            PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
 
         mediaSession.setPlaybackState(
             PlaybackState.Builder()
@@ -265,7 +347,10 @@ class AAVisualizerMediaBrowserService : MediaBrowserService() {
         private const val ROOT_ID = "aa_visualizer_root"
         private const val NODE_EXTERNAL_MIRROR = "node_now_playing"
         private const val NODE_SESSIONS = "node_sessions"
+        private const val NODE_LOCAL_AUDIO = "node_local_audio"
         private const val MEDIA_NOW_PLAYING = "media_now_playing"
         private const val MEDIA_OPEN_PHONE_APP = "media_open_phone_app"
+        private const val PREFIX_SESSION = "session:"
+        private const val PREFIX_LOCAL = "local:"
     }
 }

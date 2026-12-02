@@ -1,7 +1,14 @@
 package com.example.ui.visualizer
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,8 +43,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -46,6 +55,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,11 +86,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.LyricsUiState
@@ -90,6 +102,7 @@ import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.ui.dashboard.ExpandableSeekProgressBar
+import com.example.ui.lyrics.AnimatedLyricLineBanner
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -115,20 +128,52 @@ fun VisualizerScreen(
     onPrevTrack: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPickLocalFile: (Uri) -> Unit,
+    onMediaProjectionResult: (Int, Intent) -> Unit = { _, _ -> },
     onSelectStyle: (Int) -> Unit,
     onToggleFavorite: (Int) -> Unit,
     onSetFavoritesOnly: (Boolean) -> Unit,
     onCycleVisualizer: (Int) -> Unit,
     onCycleColorScheme: () -> VisualizerColorScheme,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
+    onCycleLyricFontSize: () -> Unit = {},
+    onCycleLyricTransitionEffect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val phaseState = remember { mutableFloatStateOf(0f) }
     val renderedFrameState = remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
     val peaks = remember { FloatArray(68) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<VisualizerCategory?>(null) }
+    var dismissedStereoCapturePrompt by remember { mutableStateOf(false) }
+
+    val projectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            val data = result.data
+            if (result.resultCode == Activity.RESULT_OK && data != null) {
+                onMediaProjectionResult(result.resultCode, data)
+            }
+        }
+    )
+    val recordAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
+    )
+    val launchInternalCapture = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        } else {
+            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -168,7 +213,9 @@ fun VisualizerScreen(
             onExitFullscreen = onToggleFullscreen,
             onTogglePlayPause = onTogglePlayPause,
             onCycleVisualizer = onCycleVisualizer,
-            onCycleColorScheme = onCycleColorScheme
+            onCycleColorScheme = onCycleColorScheme,
+            onCycleLyricFontSize = onCycleLyricFontSize,
+            onCycleLyricTransitionEffect = onCycleLyricTransitionEffect
         )
         return
     }
@@ -273,6 +320,45 @@ fun VisualizerScreen(
                         .height(270.dp)
                 )
 
+                val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
+                    config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
+                    config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU
+                if (isStereoStyle &&
+                    activeSource == AudioInputSource.EXTERNAL_SESSION &&
+                    !dismissedStereoCapturePrompt &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = "Switch to Internal Audio Capture for true separated L/R stereo dB",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(onClick = launchInternalCapture) {
+                                Text("Enable")
+                            }
+                            IconButton(
+                                onClick = { dismissedStereoCapturePrompt = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss")
+                            }
+                        }
+                    }
+                }
+
                 PlaybackControlCard(
                     playback = playback,
                     activeSource = activeSource,
@@ -352,7 +438,11 @@ private fun VisualizerStageCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
+            if (config.showAlbumArtBg &&
+                albumBitmap != null &&
+                !config.useOledBlackBg &&
+                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU
+            ) {
                 Image(
                     bitmap = albumBitmap.asImageBitmap(),
                     contentDescription = "Album artwork backdrop",
@@ -370,6 +460,7 @@ private fun VisualizerStageCard(
                 peaks = peaks,
                 albumPrimary = albumColors.first,
                 albumSecondary = albumColors.second,
+                albumBitmap = albumBitmap,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -808,7 +899,9 @@ private fun FullscreenVisualizerStage(
     onExitFullscreen: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onCycleVisualizer: (Int) -> Unit,
-    onCycleColorScheme: () -> VisualizerColorScheme
+    onCycleColorScheme: () -> VisualizerColorScheme,
+    onCycleLyricFontSize: () -> Unit,
+    onCycleLyricTransitionEffect: () -> Unit
 ) {
     var showHud by remember { mutableStateOf(true) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -885,7 +978,11 @@ private fun FullscreenVisualizerStage(
                     )
                 }
         ) {
-            if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
+            if (config.showAlbumArtBg &&
+                albumBitmap != null &&
+                !config.useOledBlackBg &&
+                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU
+            ) {
                 Image(
                     bitmap = albumBitmap.asImageBitmap(),
                     contentDescription = null,
@@ -900,6 +997,7 @@ private fun FullscreenVisualizerStage(
                 peaks = peaks,
                 albumPrimary = albumColors.first,
                 albumSecondary = albumColors.second,
+                albumBitmap = albumBitmap,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -919,18 +1017,15 @@ private fun FullscreenVisualizerStage(
                     Text(playback.artist, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.78f))
                 }
                 if (config.showLyricsOverlay && !activeLyric.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Black.copy(alpha = 0.62f),
-                        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    ) {
-                        Text(
-                            text = activeLyric,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    }
+                    AnimatedLyricLineBanner(
+                        lyricText = activeLyric,
+                        fontSize = config.lyricFontSize,
+                        transitionEffect = config.lyricTransitionEffect,
+                        onCycleFontSize = onCycleLyricFontSize,
+                        onCycleTransitionEffect = onCycleLyricTransitionEffect,
+                        containerColor = Color.Black.copy(alpha = 0.62f),
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                    )
                 }
             }
         }

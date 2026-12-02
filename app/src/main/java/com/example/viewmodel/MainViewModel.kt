@@ -12,9 +12,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AAVisualizerApp
+import com.example.audio.LocalAudioLibrary
 import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
+import com.example.model.LyricFontSize
+import com.example.model.LyricTransitionEffect
 import com.example.model.LyricsUiState
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
@@ -24,6 +27,7 @@ import com.example.model.VisualizerStyle
 import com.example.service.AudioMonitorService
 import com.example.service.MediaSessionBridge
 import com.example.ui.visualizer.extractAlbumArtPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -109,11 +113,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun nextTrack() {
-        MediaSessionBridge.skipNext()
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE) {
+            val next = LocalAudioLibrary.nextTrack(app, container.builtinPlayer.currentUri)
+            if (next != null) {
+                playLocalAudioUri(Uri.parse(next.uriString))
+            }
+        } else {
+            MediaSessionBridge.skipNext()
+        }
     }
 
     fun prevTrack() {
-        MediaSessionBridge.skipPrev()
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE) {
+            val prev = LocalAudioLibrary.previousTrack(app, container.builtinPlayer.currentUri)
+            if (prev != null) {
+                playLocalAudioUri(Uri.parse(prev.uriString))
+            }
+        } else {
+            MediaSessionBridge.skipPrev()
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -133,6 +151,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.setAudioInputSource(AudioInputSource.LOCAL_FILE)
             container.analysisEngine.switchSource(AudioInputSource.LOCAL_FILE)
             container.builtinPlayer.playLocalFile(uri)
+        }
+    }
+
+    fun addLocalAudioUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            uris.forEach { uri ->
+                runCatching { container.builtinPlayer.registerLocalFile(uri) }
+            }
         }
     }
 
@@ -305,6 +332,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoLyrics(enabled: Boolean) {
         viewModelScope.launch { repo.setAutoLyrics(enabled) }
+    }
+
+    fun cycleLyricFontSize(): LyricFontSize {
+        val next = visualizerConfig.value.lyricFontSize.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(lyricFontSize = cfg.lyricFontSize.next())
+            }
+        }
+        return next
+    }
+
+    fun cycleLyricTransitionEffect(): LyricTransitionEffect {
+        val next = visualizerConfig.value.lyricTransitionEffect.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(lyricTransitionEffect = cfg.lyricTransitionEffect.next())
+            }
+        }
+        return next
     }
 
     private fun extractBitmapPalette(bmp: Bitmap?): Pair<Color?, Color?> {

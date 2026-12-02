@@ -69,6 +69,7 @@ import com.example.model.AudioInputSource
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
+import com.example.ui.lyrics.AnimatedLyricLineBanner
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -171,6 +172,8 @@ internal fun CarAutoBottomDeck(
     onNavigateVisualizerStyles: () -> Unit,
     onNavigateLyrics: () -> Unit,
     onNavigateSettings: () -> Unit,
+    onCycleLyricFontSize: () -> Unit = {},
+    onCycleLyricTransitionEffect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -178,20 +181,13 @@ internal fun CarAutoBottomDeck(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (config.showLyricsOverlay && !currentLyric.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.Black.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-            ) {
-                Text(
-                    text = currentLyric,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-            }
+            AnimatedLyricLineBanner(
+                lyricText = currentLyric,
+                fontSize = config.lyricFontSize,
+                transitionEffect = config.lyricTransitionEffect,
+                onCycleFontSize = onCycleLyricFontSize,
+                onCycleTransitionEffect = onCycleLyricTransitionEffect
+            )
         }
 
         Surface(

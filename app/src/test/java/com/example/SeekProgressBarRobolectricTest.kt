@@ -4,22 +4,38 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.LayoutDirection
+import com.example.model.LyricFontSize
+import com.example.model.LyricLine
+import com.example.model.LyricTransitionEffect
+import com.example.model.LyricsUiState
+import com.example.model.PlaybackMetadata
+import com.example.model.SyncedLyrics
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.ui.dashboard.ExpandableSeekProgressBar
+import com.example.ui.lyrics.LyricsScreen
 import com.example.ui.theme.AAVisualizerTheme
 import com.example.ui.visualizer.extractAlbumArtPalette
 import com.example.ui.visualizer.resolveVisualizerPalette
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -113,5 +129,150 @@ class SeekProgressBarRobolectricTest {
             composeRule.onAllNodesWithTag("playback_progress_thumb").fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithTag("playback_progress_thumb").assertDoesNotExist()
+    }
+
+    @Test
+    fun `lyrics tap cycles font size hold cycles transition effect and farsi renders rtl`() {
+        composeRule.mainClock.autoAdvance = false
+        var fontSize by mutableStateOf(LyricFontSize.NORMAL)
+        var effect by mutableStateOf(LyricTransitionEffect.NORMAL)
+
+        fun settle(ms: Long = 100L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+        }
+
+        val farsiLyrics = LyricsUiState(
+            lyrics = SyncedLyrics(
+                trackTitle = "Ghazal",
+                artistName = "Artist",
+                durationSec = 180,
+                lines = listOf(
+                    LyricLine(0L, "شب است و سکوت"),
+                    LyricLine(5000L, "پروانه به شوق نور")
+                ),
+                isSynced = true
+            ),
+            activeLineIndex = 0
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(title = "Ghazal", artist = "Artist"),
+                    lyricsState = farsiLyrics,
+                    autoLyricsEnabled = true,
+                    lyricFontSize = fontSize,
+                    lyricTransitionEffect = effect,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onCycleFontSize = { fontSize = fontSize.next() },
+                    onCycleTransitionEffect = { effect = effect.next() }
+                )
+            }
+        }
+        settle(100)
+
+        // Farsi line uses RTL layout direction
+        composeRule.onNodeWithTag("lyric_line_0")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
+
+        // Tap lyric line cycles Normal -> Big -> Very Big -> Normal
+        composeRule.onNodeWithTag("lyric_line_0").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.BIG, fontSize)
+        composeRule.onNodeWithTag("lyric_font_size_chip").assertTextContains("Font: Big")
+        composeRule.onNodeWithTag("lyrics_feedback_pill").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("lyric_line_0").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.VERY_BIG, fontSize)
+        composeRule.onNodeWithTag("lyric_font_size_chip").assertTextContains("Font: Very Big")
+
+        composeRule.onNodeWithTag("lyric_line_0").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.NORMAL, fontSize)
+        composeRule.onNodeWithTag("lyric_font_size_chip").assertTextContains("Font: Normal")
+
+        // Click and hold (long press) lyric line cycles Normal -> Fade -> Slide Right-to-Left -> Flow
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.FADE, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Fade")
+
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.SLIDE_RTL, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Slide Right-to-Left")
+
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.FLOW, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Flow")
+
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.NORMAL, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Normal")
+    }
+
+    @Test
+    fun `animated lyric banner renders arabic rtl and cycles font size and effect`() {
+        composeRule.mainClock.autoAdvance = false
+        var fontSize by mutableStateOf(LyricFontSize.NORMAL)
+        var effect by mutableStateOf(LyricTransitionEffect.NORMAL)
+        var line by mutableStateOf("أهواك وأتمنى لو أنساك")
+
+        fun settle(ms: Long = 100L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                com.example.ui.lyrics.AnimatedLyricLineBanner(
+                    lyricText = line,
+                    fontSize = fontSize,
+                    transitionEffect = effect,
+                    onCycleFontSize = { fontSize = fontSize.next() },
+                    onCycleTransitionEffect = { effect = effect.next() }
+                )
+            }
+        }
+        settle(100)
+
+        composeRule.onNodeWithTag("lyric_banner_interactive")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("أهواك وأتمنى لو أنساك", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
+
+        // Tap banner cycles font size and displays feedback
+        composeRule.onNodeWithTag("lyric_banner_interactive").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.BIG, fontSize)
+        composeRule.onNodeWithTag("lyric_banner_feedback", useUnmergedTree = true)
+            .assertTextContains("Font: Big")
+
+        // Long-press banner cycles transition effect and animates next Arabic lyric line
+        composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.FADE, effect)
+        composeRule.onNodeWithTag("lyric_banner_feedback", useUnmergedTree = true)
+            .assertTextContains("Effect: Fade")
+
+        line = "يا مسافر وحدك"
+        settle(450)
+        composeRule.onNodeWithText("يا مسافر وحدك", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
     }
 }

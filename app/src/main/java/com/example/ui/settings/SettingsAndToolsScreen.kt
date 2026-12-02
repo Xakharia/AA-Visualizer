@@ -32,10 +32,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -87,6 +89,7 @@ fun SettingsAndToolsScreen(
     onSetScreensaverPreview: (Boolean) -> Unit,
     onSelectInputSource: (AudioInputSource) -> Unit,
     onPickLocalFile: (Uri) -> Unit,
+    onAddLocalFiles: (List<Uri>) -> Unit = {},
     onMediaProjectionResult: (Int, Intent) -> Unit,
     onSetTargetFps: (Int) -> Unit,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
@@ -121,6 +124,11 @@ fun SettingsAndToolsScreen(
     val localAudioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri -> uri?.let(onPickLocalFile) }
+    )
+
+    val multiAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris -> if (uris.isNotEmpty()) onAddLocalFiles(uris) }
     )
 
     if (screensaverPreview) {
@@ -381,6 +389,15 @@ fun SettingsAndToolsScreen(
                             )
                         }
                     }
+                }
+                OutlinedButton(
+                    onClick = { multiAudioPicker.launch(arrayOf("audio/*")) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_local_music_library_button")
+                ) {
+                    Icon(Icons.Default.LibraryMusic, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(" Add Local Music for Android Auto")
                 }
             }
         }

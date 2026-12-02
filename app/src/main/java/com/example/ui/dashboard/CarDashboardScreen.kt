@@ -1,7 +1,16 @@
 package com.example.ui.dashboard
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,21 +25,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,9 +69,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.CarScreenPreset
@@ -63,6 +82,7 @@ import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
+import com.example.model.VisualizerStyle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.VisualizerCanvas
 import kotlinx.coroutines.delay
@@ -91,12 +111,16 @@ fun CarDashboardScreen(
     onToggleFavorite: (Int) -> Unit,
     onSetFavoritesOnly: (Boolean) -> Unit,
     onAdjustVolume: (Int) -> Int,
+    onMediaProjectionResult: (Int, Intent) -> Unit = { _, _ -> },
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     onNavigateVisualizerStyles: () -> Unit,
     onNavigateLyrics: () -> Unit,
     onNavigateSettings: () -> Unit,
+    onCycleLyricFontSize: () -> Unit = {},
+    onCycleLyricTransitionEffect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val phaseState = remember { mutableFloatStateOf(0f) }
     val renderedFrameState = remember { mutableStateOf(frame) }
     val latestFrame by rememberUpdatedState(frame)
@@ -105,6 +129,34 @@ fun CarDashboardScreen(
     var showHud by remember { mutableStateOf(true) }
     var showTopBar by remember { mutableStateOf(true) }
     var topBarInteractionTick by remember { mutableIntStateOf(0) }
+    var dismissedStereoCapturePrompt by remember { mutableStateOf(false) }
+
+    val projectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            val data = result.data
+            if (result.resultCode == Activity.RESULT_OK && data != null) {
+                onMediaProjectionResult(result.resultCode, data)
+            }
+        }
+    )
+    val recordAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
+    )
+    val launchInternalCapture = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        } else {
+            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     var volumeBannerPercent by remember { mutableStateOf<Int?>(null) }
     var styleBannerTitle by remember { mutableStateOf<String?>(null) }
@@ -304,7 +356,11 @@ fun CarDashboardScreen(
                                     )
                                 }
                         ) {
-                            if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
+                            if (config.showAlbumArtBg &&
+                                albumBitmap != null &&
+                                !config.useOledBlackBg &&
+                                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU
+                            ) {
                                 Image(
                                     bitmap = albumBitmap.asImageBitmap(),
                                     contentDescription = "Album artwork backdrop",
@@ -320,8 +376,69 @@ fun CarDashboardScreen(
                                 peaks = peaks,
                                 albumPrimary = albumColors.first,
                                 albumSecondary = albumColors.second,
+                                albumBitmap = albumBitmap,
                                 modifier = Modifier.fillMaxSize()
                             )
+
+                            val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
+                                config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
+                                config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU
+                            if (showHud &&
+                                isStereoStyle &&
+                                activeSource == AudioInputSource.EXTERNAL_SESSION &&
+                                !dismissedStereoCapturePrompt &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        .testTag("stereo_internal_capture_prompt"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.Black.copy(alpha = 0.82f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.GraphicEq,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Use Internal Capture for true L/R stereo",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        FilledTonalButton(
+                                            onClick = launchInternalCapture,
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                                                contentColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("stereo_switch_internal_capture_button")
+                                        ) {
+                                            Text("Switch")
+                                        }
+                                        IconButton(
+                                            onClick = { dismissedStereoCapturePrompt = true },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Dismiss capture prompt",
+                                                tint = Color.White.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             Column(
                                 modifier = Modifier.align(Alignment.Center),
@@ -407,6 +524,8 @@ fun CarDashboardScreen(
                                 onNavigateVisualizerStyles = onNavigateVisualizerStyles,
                                 onNavigateLyrics = onNavigateLyrics,
                                 onNavigateSettings = onNavigateSettings,
+                                onCycleLyricFontSize = onCycleLyricFontSize,
+                                onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }

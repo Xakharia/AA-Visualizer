@@ -58,6 +58,8 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         val frameCount = (safeLen / ch).coerceAtMost(fftSize)
 
         var sumSq = 0.0
+        var leftSumSq = 0.0
+        var rightSumSq = 0.0
         var peak = 1e-6f
         var leftPeak = 1e-6f
         var rightPeak = 1e-6f
@@ -72,6 +74,8 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
                     val absR = kotlin.math.abs(r)
                     if (absL > leftPeak) leftPeak = absL
                     if (absR > rightPeak) rightPeak = absR
+                    leftSumSq += l * l
+                    rightSumSq += r * r
                     monoSample = (l + r) * 0.5f
                     val maxCh = if (absL > absR) absL else absR
                     if (maxCh > peak) peak = maxCh
@@ -81,6 +85,8 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
                     if (absM > peak) peak = absM
                     leftPeak = peak
                     rightPeak = peak
+                    leftSumSq += monoSample * monoSample
+                    rightSumSq += monoSample * monoSample
                 }
             } else {
                 monoSample = 0f
@@ -90,7 +96,11 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             imag[i] = 0f
         }
 
-        val rms = sqrt(sumSq / fftSize.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
+        val activeSamples = frameCount.coerceAtLeast(1)
+        val rms = sqrt(sumSq / activeSamples).toFloat().coerceIn(0f, 1f)
+        val leftRms = sqrt(leftSumSq / activeSamples).toFloat().coerceIn(0f, 1f)
+        val rightRms = sqrt(rightSumSq / activeSamples).toFloat().coerceIn(0f, 1f)
+
         val peakDb = (20f * log10(peak.coerceAtLeast(1e-5f))).coerceIn(-60f, 0f)
         val isTrueStereo = ch >= 2
         val leftDb = if (isTrueStereo) {
@@ -102,6 +112,18 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             (20f * log10(rightPeak.coerceAtLeast(1e-5f))).coerceIn(-60f, 0f)
         } else {
             peakDb
+        }
+
+        val monoRmsDb = (20f * log10(rms.coerceAtLeast(1e-5f))).coerceIn(-60f, 0f).coerceAtMost(peakDb)
+        val leftRmsDb = if (isTrueStereo) {
+            (20f * log10(leftRms.coerceAtLeast(1e-5f))).coerceIn(-60f, 0f).coerceAtMost(leftDb)
+        } else {
+            monoRmsDb
+        }
+        val rightRmsDb = if (isTrueStereo) {
+            (20f * log10(rightRms.coerceAtLeast(1e-5f))).coerceIn(-60f, 0f).coerceAtMost(rightDb)
+        } else {
+            monoRmsDb
         }
 
         val waveform = FloatArray(128) { idx ->
@@ -175,6 +197,11 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             rightDb = rightDb,
             leftLevel = dbToMeterLevel(leftDb),
             rightLevel = dbToMeterLevel(rightDb),
+            rmsDb = monoRmsDb,
+            leftRmsDb = leftRmsDb,
+            rightRmsDb = rightRmsDb,
+            leftRmsLevel = dbToMeterLevel(leftRmsDb),
+            rightRmsLevel = dbToMeterLevel(rightRmsDb),
             isTrueStereo = isTrueStereo,
             timestampMs = now
         )
@@ -185,7 +212,8 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         waveformBytes: ByteArray?,
         sensitivity: Float = 1.0f,
         frequencyTilt: Float = 0f,
-        measuredPeakDb: Float? = null
+        measuredPeakDb: Float? = null,
+        measuredRmsDb: Float? = null
     ): AudioAnalysisFrame {
         val n = fftBytes.size / 2
         val half = n.coerceAtLeast(2)
@@ -214,11 +242,15 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         }
 
         var wavePeak = 1e-4f
+        var waveSumSq = 0.0
+        var waveCount = 0
         if (waveformBytes != null && waveformBytes.isNotEmpty()) {
+            waveCount = waveformBytes.size
             for (b in waveformBytes) {
                 val s = ((b.toInt() and 0xFF) - 128) / 128f
                 val absS = kotlin.math.abs(s)
                 if (absS > wavePeak) wavePeak = absS
+                waveSumSq += s * s
             }
         }
         val waveform = FloatArray(128) { idx ->
@@ -228,7 +260,7 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             } else 0f
         }
 
-        val rms = sqrt(waveform.map { it * it }.average()).toFloat().coerceIn(0f, 1f)
+        val fullRms = if (waveCount > 0) sqrt(waveSumSq / waveCount).toFloat().coerceIn(0f, 1f) else 0f
         val now = System.currentTimeMillis()
         fluxHistory[fluxIndex] = spectralFlux
         fluxIndex = (fluxIndex + 1) % fluxHistory.size
@@ -241,9 +273,31 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             beatEnvelope = (beatEnvelope * 0.86f).coerceAtLeast(0f)
         }
 
-        val waveDb = (20f * log10(wavePeak.coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
-        val monoDb = (measuredPeakDb ?: waveDb).coerceIn(-60f, 0f)
-        val monoLvl = dbToMeterLevel(monoDb)
+        // Fallback energy estimate from FFT magnitudes if waveformBytes is absent/unavailable
+        val fftRmsEstimate = if (waveCount == 0 && half > 2) {
+            var magSumSq = 0.0
+            for (k in 1 until half) {
+                magSumSq += magnitudes[k] * magnitudes[k]
+            }
+            sqrt(magSumSq / (half - 1)).toFloat().coerceIn(0f, 1f)
+        } else 0f
+
+        val wavePeakDb = if (waveCount > 0) {
+            (20f * log10(wavePeak.coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
+        } else if (fftRmsEstimate > 1e-4f) {
+            (20f * log10((fftRmsEstimate * 1.414f).coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
+        } else -60f
+
+        val waveRmsDb = if (waveCount > 0) {
+            (20f * log10(fullRms.coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
+        } else if (fftRmsEstimate > 1e-4f) {
+            (20f * log10(fftRmsEstimate.coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
+        } else -60f
+
+        val monoPeakDb = (measuredPeakDb ?: wavePeakDb).coerceIn(-60f, 0f)
+        val monoRmsDb = (measuredRmsDb ?: waveRmsDb).coerceIn(-60f, 0f).coerceAtMost(monoPeakDb)
+        val monoPeakLvl = dbToMeterLevel(monoPeakDb)
+        val monoRmsLvl = dbToMeterLevel(monoRmsDb)
 
         return AudioAnalysisFrame(
             spectrum = outSpectrum,
@@ -251,14 +305,19 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             bass = averageRange(outSpectrum, 0, 12),
             mid = averageRange(outSpectrum, 12, 40),
             treble = averageRange(outSpectrum, 40, 64),
-            rms = (rms * 2f * sensitivity).coerceIn(0f, 1f),
+            rms = (fullRms * 2f * sensitivity).coerceIn(0f, 1f),
             beatIntensity = beatEnvelope,
             isBeat = isBeat,
-            peakDb = monoDb,
-            leftDb = monoDb,
-            rightDb = monoDb,
-            leftLevel = monoLvl,
-            rightLevel = monoLvl,
+            peakDb = monoPeakDb,
+            leftDb = monoPeakDb,
+            rightDb = monoPeakDb,
+            leftLevel = monoPeakLvl,
+            rightLevel = monoPeakLvl,
+            rmsDb = monoRmsDb,
+            leftRmsDb = monoRmsDb,
+            rightRmsDb = monoRmsDb,
+            leftRmsLevel = monoRmsLvl,
+            rightRmsLevel = monoRmsLvl,
             isTrueStereo = false,
             timestampMs = now
         )

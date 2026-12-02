@@ -326,10 +326,13 @@ fun AAVisualizerRoot(
                             onToggleFavorite = viewModel::toggleFavoriteStyle,
                             onSetFavoritesOnly = viewModel::setFavoritesOnlyMode,
                             onAdjustVolume = viewModel::adjustMediaVolume,
+                            onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
                             onUpdateConfig = viewModel::updateVisualizerConfig,
                             onNavigateVisualizerStyles = { navigateTab(ROUTE_VISUALIZER) },
                             onNavigateLyrics = { navigateTab(ROUTE_LYRICS) },
-                            onNavigateSettings = { navigateTab(ROUTE_SETTINGS) }
+                            onNavigateSettings = { navigateTab(ROUTE_SETTINGS) },
+                            onCycleLyricFontSize = { viewModel.cycleLyricFontSize() },
+                            onCycleLyricTransitionEffect = { viewModel.cycleLyricTransitionEffect() }
                         )
                     }
                     composable(ROUTE_VISUALIZER) {
@@ -349,12 +352,15 @@ fun AAVisualizerRoot(
                             onPrevTrack = viewModel::prevTrack,
                             onSeekTo = viewModel::seekTo,
                             onPickLocalFile = viewModel::playLocalAudioUri,
+                            onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
                             onSelectStyle = viewModel::selectVisualizerStyle,
                             onToggleFavorite = viewModel::toggleFavoriteStyle,
                             onSetFavoritesOnly = viewModel::setFavoritesOnlyMode,
                             onCycleVisualizer = viewModel::cycleVisualizer,
                             onCycleColorScheme = viewModel::cycleColorScheme,
-                            onUpdateConfig = viewModel::updateVisualizerConfig
+                            onUpdateConfig = viewModel::updateVisualizerConfig,
+                            onCycleLyricFontSize = { viewModel.cycleLyricFontSize() },
+                            onCycleLyricTransitionEffect = { viewModel.cycleLyricTransitionEffect() }
                         )
                     }
                     composable(ROUTE_LYRICS) {
@@ -362,9 +368,13 @@ fun AAVisualizerRoot(
                             playback = playback,
                             lyricsState = lyricsState,
                             autoLyricsEnabled = autoLyricsEnabled,
+                            lyricFontSize = config.lyricFontSize,
+                            lyricTransitionEffect = config.lyricTransitionEffect,
                             onSetAutoLyrics = viewModel::setAutoLyrics,
                             onRefreshLyrics = viewModel::fetchLyrics,
-                            onAdjustOffset = viewModel::adjustLyricsOffset
+                            onAdjustOffset = viewModel::adjustLyricsOffset,
+                            onCycleFontSize = { viewModel.cycleLyricFontSize() },
+                            onCycleTransitionEffect = { viewModel.cycleLyricTransitionEffect() }
                         )
                     }
                     composable(ROUTE_SETTINGS) {
@@ -379,6 +389,7 @@ fun AAVisualizerRoot(
                             onSetScreensaverPreview = viewModel::setScreensaverPreview,
                             onSelectInputSource = viewModel::switchInputSource,
                             onPickLocalFile = viewModel::playLocalAudioUri,
+                            onAddLocalFiles = viewModel::addLocalAudioUris,
                             onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
                             onSetTargetFps = viewModel::setTargetFps,
                             onUpdateConfig = viewModel::updateVisualizerConfig

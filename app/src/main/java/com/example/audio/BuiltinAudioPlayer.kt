@@ -36,6 +36,7 @@ class BuiltinAudioPlayer(
     val playbackState: StateFlow<PlaybackMetadata> = _playbackState.asStateFlow()
 
     private var localFileUri: Uri? = null
+    val currentUri: Uri? get() = localFileUri
     @Volatile
     private var pendingSeekUs: Long? = null
 
@@ -43,7 +44,20 @@ class BuiltinAudioPlayer(
         localFileUri = uri
         pendingSeekUs = if (startPositionMs > 0L) startPositionMs * 1000L else null
         val meta = extractFileMetadata(uri)
+        LocalAudioLibrary.rememberTrack(context, uri, meta)
         startLocalFilePlayback(uri, meta)
+    }
+
+    fun registerLocalFile(uri: Uri): LocalAudioTrack {
+        val meta = extractFileMetadata(uri)
+        LocalAudioLibrary.rememberTrack(context, uri, meta)
+        return LocalAudioTrack(
+            uriString = uri.toString(),
+            title = meta.title,
+            artist = meta.artist,
+            album = meta.album,
+            durationMs = meta.durationMs
+        )
     }
 
     fun togglePlayPause() {

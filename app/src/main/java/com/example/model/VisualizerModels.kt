@@ -77,6 +77,30 @@ enum class CarScreenPreset(
     AA_PORTRAIT("AA Portrait Split (720×1080)", 720f / 1080f, "2:3 Portrait")
 }
 
+enum class LyricFontSize(
+    val label: String,
+    val listActiveSp: Float,
+    val listInactiveSp: Float,
+    val fullscreenActiveSp: Float,
+    val fullscreenInactiveSp: Float,
+    val overlaySp: Float
+) {
+    NORMAL("Normal", 20f, 15f, 26f, 18f, 16f),
+    BIG("Big", 26f, 19f, 32f, 22f, 21f),
+    VERY_BIG("Very Big", 32f, 23f, 38f, 26f, 26f);
+
+    fun next(): LyricFontSize = entries[(ordinal + 1) % entries.size]
+}
+
+enum class LyricTransitionEffect(val label: String) {
+    NORMAL("Normal"),
+    FADE("Fade"),
+    SLIDE_RTL("Slide Right-to-Left"),
+    FLOW("Flow");
+
+    fun next(): LyricTransitionEffect = entries[(ordinal + 1) % entries.size]
+}
+
 val ALLOWED_FPS_OPTIONS = listOf(15, 25, 30, 60)
 
 @Immutable
@@ -97,6 +121,8 @@ data class VisualizerConfig(
     val showTrackOverlay: Boolean = true,
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,
+    val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
+    val lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.NORMAL,
     val themeStyle: AppThemeStyle = AppThemeStyle.DARK_STUDIO,
     val customAccentHex: Long = 0xFF00E5FF,
     val carScreenPreset: CarScreenPreset = CarScreenPreset.DEVICE_NATIVE,

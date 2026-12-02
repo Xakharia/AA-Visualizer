@@ -15,6 +15,8 @@ import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AppThemeStyle
 import com.example.model.AudioInputSource
 import com.example.model.CarScreenPreset
+import com.example.model.LyricFontSize
+import com.example.model.LyricTransitionEffect
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +52,8 @@ class UserPreferencesRepository(private val context: Context) {
         val AUDIO_INPUT_SOURCE = stringPreferencesKey("audio_input_source")
         val AUTO_LYRICS_FETCH = booleanPreferencesKey("auto_lyrics_fetch")
         val FIRST_RUN_PERMISSIONS_PROMPTED = booleanPreferencesKey("first_run_permissions_prompted")
+        val LYRIC_FONT_SIZE = stringPreferencesKey("lyric_font_size")
+        val LYRIC_TRANSITION_EFFECT = stringPreferencesKey("lyric_transition_effect")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -90,6 +94,12 @@ class UserPreferencesRepository(private val context: Context) {
             showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
             showLyricsOverlay = prefs[Keys.SHOW_LYRICS] ?: true,
             showClockOverlay = prefs[Keys.SHOW_CLOCK] ?: true,
+            lyricFontSize = prefs[Keys.LYRIC_FONT_SIZE]?.let {
+                runCatching { LyricFontSize.valueOf(it) }.getOrNull()
+            } ?: LyricFontSize.NORMAL,
+            lyricTransitionEffect = prefs[Keys.LYRIC_TRANSITION_EFFECT]?.let {
+                runCatching { LyricTransitionEffect.valueOf(it) }.getOrNull()
+            } ?: LyricTransitionEffect.NORMAL,
             themeStyle = prefs[Keys.THEME_STYLE]?.let {
                 runCatching { AppThemeStyle.valueOf(it) }.getOrNull()
             } ?: AppThemeStyle.DARK_STUDIO,
@@ -124,6 +134,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_TRACK] = updated.showTrackOverlay
             prefs[Keys.SHOW_LYRICS] = updated.showLyricsOverlay
             prefs[Keys.SHOW_CLOCK] = updated.showClockOverlay
+            prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
+            prefs[Keys.LYRIC_TRANSITION_EFFECT] = updated.lyricTransitionEffect.name
             prefs[Keys.THEME_STYLE] = updated.themeStyle.name
             prefs[Keys.ACCENT_HEX] = updated.customAccentHex
             prefs[Keys.CAR_PRESET] = updated.carScreenPreset.name

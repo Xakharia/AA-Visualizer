@@ -4,12 +4,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import com.example.model.AudioAnalysisFrame
 import kotlin.math.PI
 import kotlin.math.cos
@@ -382,7 +385,7 @@ internal fun DrawScope.drawAutoMinimal(
     )
 }
 
-private fun updateStereoState(
+private fun updateStereoPeakState(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
     intensity: Float,
@@ -429,11 +432,6 @@ private fun updateStereoState(
     if (!isGlowPass) {
         peaks[64] = if (leftRaw >= peaks[64]) leftRaw else (peaks[64] - 0.012f).coerceAtLeast(leftRaw)
         peaks[65] = if (rightRaw >= peaks[65]) rightRaw else (peaks[65] - 0.012f).coerceAtLeast(rightRaw)
-
-        val lAttack = if (leftRaw > peaks[66]) 0.38f else 0.18f
-        val rAttack = if (rightRaw > peaks[67]) 0.38f else 0.18f
-        peaks[66] = (peaks[66] + (leftRaw - peaks[66]) * lAttack).coerceIn(0f, 1f)
-        peaks[67] = (peaks[67] + (rightRaw - peaks[67]) * rAttack).coerceIn(0f, 1f)
     }
 
     return StereoLevels(
@@ -441,8 +439,76 @@ private fun updateStereoState(
         right = rightRaw,
         leftPeak = peaks[64].coerceIn(0f, 1f),
         rightPeak = peaks[65].coerceIn(0f, 1f),
-        leftNeedle = peaks[66].coerceIn(0f, 1f),
-        rightNeedle = peaks[67].coerceIn(0f, 1f),
+        leftNeedle = leftRaw,
+        rightNeedle = rightRaw,
+        leftDb = leftDbAdjusted,
+        rightDb = rightDbAdjusted,
+        isTrueStereo = frame.isTrueStereo
+    )
+}
+
+private fun updateStereoRmsState(
+    frame: AudioAnalysisFrame,
+    peaks: FloatArray,
+    intensity: Float,
+    isGlowPass: Boolean
+): StereoLevels {
+    val scale = intensity.coerceIn(0.3f, 2.15f)
+    val isUnity = kotlin.math.abs(scale - 1.0f) < 0.02f
+
+    val leftRaw = if (isUnity) {
+        frame.leftRmsLevel.coerceIn(0f, 1f)
+    } else {
+        (frame.leftRmsLevel * scale).coerceIn(0f, 1f)
+    }
+    val rightRaw = if (isUnity) {
+        frame.rightRmsLevel.coerceIn(0f, 1f)
+    } else {
+        (frame.rightRmsLevel * scale).coerceIn(0f, 1f)
+    }
+    val leftDbAdjusted = when {
+        frame.leftRmsDb <= -59.5f -> -60f
+        isUnity -> frame.leftRmsDb
+        else -> (leftRaw * 48f - 48f).coerceIn(-60f, 0f)
+    }
+    val rightDbAdjusted = when {
+        frame.rightRmsDb <= -59.5f -> -60f
+        isUnity -> frame.rightRmsDb
+        else -> (rightRaw * 48f - 48f).coerceIn(-60f, 0f)
+    }
+
+    if (peaks.size < 68) {
+        return StereoLevels(
+            left = leftRaw,
+            right = rightRaw,
+            leftPeak = leftRaw,
+            rightPeak = rightRaw,
+            leftNeedle = leftRaw,
+            rightNeedle = rightRaw,
+            leftDb = leftDbAdjusted,
+            rightDb = rightDbAdjusted,
+            isTrueStereo = frame.isTrueStereo
+        )
+    }
+
+    if (!isGlowPass) {
+        // Short-period RMS ballistics (~200-300 ms integration for analog VU needle)
+        val lCoeff = if (leftRaw > peaks[66]) 0.24f else 0.12f
+        val rCoeff = if (rightRaw > peaks[67]) 0.24f else 0.12f
+        peaks[66] = (peaks[66] + (leftRaw - peaks[66]) * lCoeff).coerceIn(0f, 1f)
+        peaks[67] = (peaks[67] + (rightRaw - peaks[67]) * rCoeff).coerceIn(0f, 1f)
+    }
+
+    val smoothLeft = peaks[66].coerceIn(0f, 1f)
+    val smoothRight = peaks[67].coerceIn(0f, 1f)
+
+    return StereoLevels(
+        left = leftRaw,
+        right = rightRaw,
+        leftPeak = smoothLeft,
+        rightPeak = smoothRight,
+        leftNeedle = smoothLeft,
+        rightNeedle = smoothRight,
         leftDb = leftDbAdjusted,
         rightDb = rightDbAdjusted,
         isTrueStereo = frame.isTrueStereo
@@ -478,7 +544,7 @@ internal fun DrawScope.drawStereoLedVertical(
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoPeakState(frame, peaks, intensity, isGlowPass)
     val segCount = 16
     val redLedStart = segCount - 2 // Top 2 LEDs in red (-6 dB .. 0 dB at 3 dB/LED)
 
@@ -519,7 +585,7 @@ internal fun DrawScope.drawStereoLedVertical(
             letterSpacing = 0.06f
         }
         drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "Stereo",
+            if (stereo.isTrueStereo) "TRUE STEREO L/R • PEAK" else "Stereo • Peak",
             size.width / 2f,
             meterTop - 22f,
             modePaint
@@ -623,7 +689,7 @@ internal fun DrawScope.drawStereoLedHorizontal(
     isGlowPass: Boolean,
     glow: Float
 ) {
-    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoPeakState(frame, peaks, intensity, isGlowPass)
     val segCount = 18
     val redLedStart = segCount - 2 // Top (rightmost) 2 LEDs in red
 
@@ -666,7 +732,7 @@ internal fun DrawScope.drawStereoLedHorizontal(
             letterSpacing = 0.06f
         }
         drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "Stereo",
+            if (stereo.isTrueStereo) "TRUE STEREO L/R • PEAK" else "Stereo • Peak",
             size.width / 2f,
             startY - 26f,
             modePaint
@@ -763,11 +829,50 @@ internal fun DrawScope.drawAnalogStereoVu(
     peaks: FloatArray,
     intensity: Float,
     isGlowPass: Boolean,
-    glow: Float
+    glow: Float,
+    albumImageBitmap: ImageBitmap? = null
 ) {
-    val stereo = updateStereoState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass)
     if (!isGlowPass) {
-        drawRect(color = Color(0xFF090A0D))
+        if (albumImageBitmap != null && albumImageBitmap.width > 0 && albumImageBitmap.height > 0 && size.width > 1f && size.height > 1f) {
+            val dstW = size.width.toInt().coerceAtLeast(1)
+            val dstH = size.height.toInt().coerceAtLeast(1)
+            val srcW = albumImageBitmap.width
+            val srcH = albumImageBitmap.height
+            val dstAspect = size.width / size.height
+            val srcAspect = srcW.toFloat() / srcH.toFloat()
+            val cropW: Int
+            val cropH: Int
+            if (srcAspect > dstAspect) {
+                cropH = srcH
+                cropW = (srcH * dstAspect).toInt().coerceIn(1, srcW)
+            } else {
+                cropW = srcW
+                cropH = (srcW / dstAspect).toInt().coerceIn(1, srcH)
+            }
+            val srcX = ((srcW - cropW) / 2).coerceAtLeast(0)
+            val srcY = ((srcH - cropH) / 2).coerceAtLeast(0)
+            drawRect(color = Color(0xFF090A0D))
+            drawImage(
+                image = albumImageBitmap,
+                srcOffset = IntOffset(srcX, srcY),
+                srcSize = IntSize(cropW, cropH),
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(dstW, dstH),
+                alpha = 0.56f
+            )
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF090A0D).copy(alpha = 0.58f),
+                        Color(0xFF090A0D).copy(alpha = 0.36f),
+                        Color(0xFF090A0D).copy(alpha = 0.68f)
+                    )
+                )
+            )
+        } else {
+            drawRect(color = Color(0xFF090A0D))
+        }
     }
 
     val paddingX = size.width * 0.035f
@@ -786,9 +891,9 @@ internal fun DrawScope.drawAnalogStereoVu(
         val modePaint = android.graphics.Paint().apply {
             isAntiAlias = true
             color = if (stereo.isTrueStereo) {
-                android.graphics.Color.argb(210, 255, 198, 92)
+                android.graphics.Color.argb(225, 255, 206, 102)
             } else {
-                android.graphics.Color.argb(185, 210, 175, 130)
+                android.graphics.Color.argb(205, 232, 198, 152)
             }
             textSize = (outerR * 0.085f).coerceIn(14f, 22f)
             textAlign = android.graphics.Paint.Align.CENTER
@@ -796,7 +901,7 @@ internal fun DrawScope.drawAnalogStereoVu(
             letterSpacing = 0.06f
         }
         drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R" else "Stereo",
+            if (stereo.isTrueStereo) "TRUE STEREO L/R • RMS" else "Stereo • RMS",
             size.width * 0.5f,
             (centerY - outerR - 14f).coerceAtLeast(28f),
             modePaint

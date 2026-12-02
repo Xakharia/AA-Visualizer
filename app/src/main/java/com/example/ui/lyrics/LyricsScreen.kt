@@ -1,8 +1,21 @@
 package com.example.ui.lyrics
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
@@ -27,6 +41,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,16 +62,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.LyricFontSize
+import com.example.model.LyricTransitionEffect
 import com.example.model.LyricsUiState
 import com.example.model.PlaybackMetadata
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 @Composable
@@ -63,14 +90,37 @@ fun LyricsScreen(
     playback: PlaybackMetadata,
     lyricsState: LyricsUiState,
     autoLyricsEnabled: Boolean,
+    lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
+    lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.NORMAL,
     onSetAutoLyrics: (Boolean) -> Unit,
     onRefreshLyrics: (String, String, Int) -> Unit,
     onAdjustOffset: (Long) -> Unit,
+    onCycleFontSize: () -> Unit = {},
+    onCycleTransitionEffect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var fullscreenLyrics by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    var feedbackBanner by remember { mutableStateOf<String?>(null) }
+    var skipFirstFont by remember { mutableStateOf(true) }
+    var skipFirstEffect by remember { mutableStateOf(true) }
+
+    LaunchedEffect(lyricFontSize) {
+        if (skipFirstFont) skipFirstFont = false
+        else feedbackBanner = "Font Size: ${lyricFontSize.label}"
+    }
+    LaunchedEffect(lyricTransitionEffect) {
+        if (skipFirstEffect) skipFirstEffect = false
+        else feedbackBanner = "Effect: ${lyricTransitionEffect.label}"
+    }
+    LaunchedEffect(feedbackBanner) {
+        if (feedbackBanner != null) {
+            delay(1800)
+            feedbackBanner = null
+        }
+    }
 
     LaunchedEffect(lyricsState.activeLineIndex) {
         if (lyricsState.activeLineIndex >= 0) {
@@ -90,9 +140,12 @@ fun LyricsScreen(
         ) {
             LyricsListContent(
                 lyricsState = lyricsState,
-                playback = playback,
                 listState = listState,
                 isFullscreen = true,
+                lyricFontSize = lyricFontSize,
+                lyricTransitionEffect = lyricTransitionEffect,
+                onCycleFontSize = onCycleFontSize,
+                onCycleTransitionEffect = onCycleTransitionEffect,
                 modifier = Modifier.fillMaxSize()
             )
             IconButton(
@@ -102,6 +155,14 @@ fun LyricsScreen(
                     .minimumInteractiveComponentSize()
             ) {
                 Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen lyrics", tint = Color.White)
+            }
+            AnimatedVisibility(
+                visible = feedbackBanner != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+            ) {
+                LyricFeedbackPill(feedbackBanner.orEmpty())
             }
         }
         return
@@ -196,23 +257,57 @@ fun LyricsScreen(
                         Switch(checked = autoLyricsEnabled, onCheckedChange = onSetAutoLyrics)
                     }
                 }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = lyricFontSize != LyricFontSize.NORMAL,
+                        onClick = onCycleFontSize,
+                        label = { Text("Font: ${lyricFontSize.label}") },
+                        modifier = Modifier.testTag("lyric_font_size_chip")
+                    )
+                    FilterChip(
+                        selected = lyricTransitionEffect != LyricTransitionEffect.NORMAL,
+                        onClick = onCycleTransitionEffect,
+                        label = { Text("Effect: ${lyricTransitionEffect.label}") },
+                        modifier = Modifier.testTag("lyric_effect_chip")
+                    )
+                }
             }
         }
 
-        // Synchronized Lyrics Body
+        // Synchronized Lyrics Body (Tap to cycle font size, Hold to cycle effect)
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            LyricsListContent(
-                lyricsState = lyricsState,
-                playback = playback,
-                listState = listState,
-                isFullscreen = false,
-                modifier = Modifier.fillMaxSize()
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                LyricsListContent(
+                    lyricsState = lyricsState,
+                    listState = listState,
+                    isFullscreen = false,
+                    lyricFontSize = lyricFontSize,
+                    lyricTransitionEffect = lyricTransitionEffect,
+                    onCycleFontSize = onCycleFontSize,
+                    onCycleTransitionEffect = onCycleTransitionEffect,
+                    modifier = Modifier.fillMaxSize()
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = feedbackBanner != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+                ) {
+                    LyricFeedbackPill(feedbackBanner.orEmpty())
+                }
+            }
         }
     }
 
@@ -230,16 +325,48 @@ fun LyricsScreen(
 }
 
 @Composable
+private fun LyricFeedbackPill(text: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.Black.copy(alpha = 0.84f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            modifier = Modifier
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+                .testTag("lyrics_feedback_pill")
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun LyricsListContent(
     lyricsState: LyricsUiState,
-    playback: PlaybackMetadata,
     listState: androidx.compose.foundation.lazy.LazyListState,
     isFullscreen: Boolean,
+    lyricFontSize: LyricFontSize,
+    lyricTransitionEffect: LyricTransitionEffect,
+    onCycleFontSize: () -> Unit,
+    onCycleTransitionEffect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactiveModifier = modifier.combinedClickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        role = Role.Button,
+        onClickLabel = "Change lyric font size",
+        onLongClickLabel = "Change lyric transition effect",
+        onClick = onCycleFontSize,
+        onLongClick = onCycleTransitionEffect
+    ).testTag("lyrics_list_container")
+
     when {
         lyricsState.isLoading -> {
-            Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Box(modifier = interactiveModifier, contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator()
                     Text("Fetching synchronized LRC from LRCLIB...", style = MaterialTheme.typography.bodyMedium)
@@ -247,7 +374,7 @@ private fun LyricsListContent(
             }
         }
         lyricsState.lyrics == null || lyricsState.lyrics.lines.isEmpty() -> {
-            Box(modifier = modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = interactiveModifier.padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(
                         Icons.Default.Lyrics,
@@ -261,54 +388,168 @@ private fun LyricsListContent(
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = "Tap lyrics to change font size • Hold to change effect",
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    )
                 }
             }
         }
         else -> {
             val lines = lyricsState.lyrics.lines
+            val trackHasRtl = remember(lines) { lines.any { containsRtlScript(it.text) } }
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = modifier
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = interactiveModifier
             ) {
                 itemsIndexed(lines) { index, line ->
                     val isActive = index == lyricsState.activeLineIndex
                     val mm = (line.timeMs / 60_000L)
                     val ss = (line.timeMs % 60_000L) / 1000L
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    val lineIsRtl = remember(line.text, trackHasRtl) {
+                        containsRtlScript(line.text) || (trackHasRtl && line.text.isBlank())
+                    }
+
+                    val targetColor = when {
+                        isActive -> MaterialTheme.colorScheme.primary
+                        isFullscreen -> Color.White.copy(alpha = 0.48f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    }
+                    val targetAlpha = when {
+                        isActive -> 1f
+                        isFullscreen -> 0.55f
+                        else -> 0.75f
+                    }
+                    val animatedColor by animateColorAsState(
+                        targetValue = targetColor,
+                        animationSpec = when (lyricTransitionEffect) {
+                            LyricTransitionEffect.NORMAL -> tween(0)
+                            LyricTransitionEffect.FADE -> tween(420)
+                            LyricTransitionEffect.SLIDE_RTL -> tween(280)
+                            LyricTransitionEffect.FLOW -> spring(stiffness = Spring.StiffnessMediumLow)
+                        },
+                        label = "lyricColor"
+                    )
+                    val animatedAlpha by animateFloatAsState(
+                        targetValue = targetAlpha,
+                        animationSpec = when (lyricTransitionEffect) {
+                            LyricTransitionEffect.NORMAL -> tween(0)
+                            LyricTransitionEffect.FADE -> tween(420)
+                            LyricTransitionEffect.SLIDE_RTL -> tween(280)
+                            LyricTransitionEffect.FLOW -> spring(stiffness = Spring.StiffnessMediumLow)
+                        },
+                        label = "lyricAlpha"
+                    )
+
+                    val offsetX = remember(index) { Animatable(0f) }
+                    val offsetY = remember(index) { Animatable(0f) }
+                    LaunchedEffect(isActive, lyricTransitionEffect) {
+                        if (isActive) {
+                            when (lyricTransitionEffect) {
+                                LyricTransitionEffect.NORMAL,
+                                LyricTransitionEffect.FADE -> {
+                                    offsetX.snapTo(0f)
+                                    offsetY.snapTo(0f)
+                                }
+                                LyricTransitionEffect.SLIDE_RTL -> {
+                                    offsetY.snapTo(0f)
+                                    offsetX.snapTo(140f)
+                                    offsetX.animateTo(0f, animationSpec = tween(340))
+                                }
+                                LyricTransitionEffect.FLOW -> {
+                                    offsetX.snapTo(0f)
+                                    offsetY.snapTo(26f)
+                                    offsetY.animateTo(
+                                        0f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.75f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
+                        } else {
+                            offsetX.snapTo(0f)
+                            offsetY.snapTo(0f)
+                        }
+                    }
+
+                    val targetScale = if (isActive && lyricTransitionEffect == LyricTransitionEffect.FLOW) 1.04f else 1f
+                    val animatedScale by animateFloatAsState(
+                        targetValue = targetScale,
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "lyricScale"
+                    )
+
+                    val activeSp = if (isFullscreen) lyricFontSize.fullscreenActiveSp else lyricFontSize.listActiveSp
+                    val inactiveSp = if (isFullscreen) lyricFontSize.fullscreenInactiveSp else lyricFontSize.listInactiveSp
+                    val fontSp = if (isActive) activeSp else inactiveSp
+
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides if (lineIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
                     ) {
-                        if (!isFullscreen) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clipToBounds()
+                                .combinedClickable(
+                                    onClick = onCycleFontSize,
+                                    onLongClick = onCycleTransitionEffect
+                                )
+                                .padding(vertical = 2.dp)
+                                .graphicsLayer {
+                                    translationX = offsetX.value
+                                    translationY = offsetY.value
+                                    scaleX = animatedScale
+                                    scaleY = animatedScale
+                                    alpha = animatedAlpha
+                                    transformOrigin = TransformOrigin(
+                                        pivotFractionX = if (lineIsRtl) 1f else 0f,
+                                        pivotFractionY = 0.5f
+                                    )
+                                }
+                                .testTag("lyric_line_$index"),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!isFullscreen) {
+                                Text(
+                                    text = "%02d:%02d".format(Locale.US, mm, ss),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    color = if (isActive) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                )
+                            }
                             Text(
-                                text = "%02d:%02d".format(Locale.US, mm, ss),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                color = if (isActive) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                text = line.text,
+                                style = if (isActive) {
+                                    MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = fontSp.sp,
+                                        lineHeight = (fontSp * 1.32f).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textDirection = if (lineIsRtl) TextDirection.Rtl else TextDirection.Content
+                                    )
+                                } else {
+                                    MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = fontSp.sp,
+                                        lineHeight = (fontSp * 1.32f).sp,
+                                        textDirection = if (lineIsRtl) TextDirection.Rtl else TextDirection.Content
+                                    )
+                                },
+                                textAlign = TextAlign.Start,
+                                color = animatedColor,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(
-                            text = line.text,
-                            style = if (isActive) {
-                                MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = if (isFullscreen) 26.sp else 20.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            } else {
-                                MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = if (isFullscreen) 18.sp else 15.sp
-                                )
-                            },
-                            color = when {
-                                isActive -> MaterialTheme.colorScheme.primary
-                                isFullscreen -> Color.White.copy(alpha = 0.48f)
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
                     }
                 }
             }

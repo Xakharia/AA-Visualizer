@@ -56,6 +56,11 @@ data class AudioAnalysisFrame(
     val rightDb: Float = -60f,
     val leftLevel: Float = 0f,
     val rightLevel: Float = 0f,
+    val rmsDb: Float = -60f,
+    val leftRmsDb: Float = -60f,
+    val rightRmsDb: Float = -60f,
+    val leftRmsLevel: Float = 0f,
+    val rightRmsLevel: Float = 0f,
     val isTrueStereo: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis()
 ) {
@@ -67,6 +72,8 @@ data class AudioAnalysisFrame(
             beatIntensity == other.beatIntensity &&
             leftDb == other.leftDb &&
             rightDb == other.rightDb &&
+            leftRmsDb == other.leftRmsDb &&
+            rightRmsDb == other.rightRmsDb &&
             isTrueStereo == other.isTrueStereo
     }
 
@@ -75,6 +82,8 @@ data class AudioAnalysisFrame(
         result = 31 * result + rms.hashCode()
         result = 31 * result + leftDb.hashCode()
         result = 31 * result + rightDb.hashCode()
+        result = 31 * result + leftRmsDb.hashCode()
+        result = 31 * result + rightRmsDb.hashCode()
         return result
     }
 }

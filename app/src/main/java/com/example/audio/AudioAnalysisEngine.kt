@@ -100,17 +100,24 @@ class AudioAnalysisEngine(private val context: Context) {
             _statusText.value = "Grant RECORD_AUDIO permission to attach Visualizer"
             return
         }
-        val targetSession = sessionId.coerceAtLeast(0)
-        runCatching {
-            val vis = Visualizer(targetSession).apply {
-                captureSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024)
-                scalingMode = Visualizer.SCALING_MODE_AS_PLAYED
-                runCatching { measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS }
-                enabled = true
+        val requestedSession = sessionId.coerceAtLeast(0)
+        var attachedSession = requestedSession
+        val visResult = runCatching {
+            createConfiguredVisualizer(requestedSession)
+        }.recoverCatching { firstErr ->
+            if (requestedSession > 0) {
+                Log.w("AudioAnalysisEngine", "Session $requestedSession attach failed (${firstErr.message}), falling back to mix 0")
+                attachedSession = 0
+                createConfiguredVisualizer(0)
+            } else {
+                throw firstErr
             }
+        }
+
+        visResult.onSuccess { vis ->
             visualizer = vis
-            _statusText.value = if (targetSession > 0) {
-                "Session $targetSession Active (Stereo)"
+            _statusText.value = if (attachedSession > 0) {
+                "Session $attachedSession Active (Stereo)"
             } else {
                 "Output Mix Active (Stereo)"
             }
@@ -122,8 +129,13 @@ class AudioAnalysisEngine(private val context: Context) {
                     val r1 = vis.getFft(fft)
                     val r2 = vis.getWaveForm(wave)
                     val mStatus = runCatching { vis.getMeasurementPeakRms(peakRms) }.getOrDefault(Visualizer.ERROR)
-                    val measuredDb = if (mStatus == Visualizer.SUCCESS && peakRms.mPeak in -9599..0) {
+                    val measuredPeakDb = if (mStatus == Visualizer.SUCCESS && peakRms.mPeak in -9599..500) {
                         (peakRms.mPeak / 100f).coerceIn(-60f, 0f)
+                    } else {
+                        null
+                    }
+                    val measuredRmsDb = if (mStatus == Visualizer.SUCCESS && peakRms.mRms in -9599..500) {
+                        (peakRms.mRms / 100f).coerceIn(-60f, 0f)
                     } else {
                         null
                     }
@@ -133,7 +145,8 @@ class AudioAnalysisEngine(private val context: Context) {
                             waveformBytes = if (r2 == Visualizer.SUCCESS) wave else null,
                             sensitivity = sensitivity,
                             frequencyTilt = frequencyTilt,
-                            measuredPeakDb = measuredDb
+                            measuredPeakDb = measuredPeakDb,
+                            measuredRmsDb = measuredRmsDb
                         )
                     }
                     delay(16)
@@ -142,6 +155,15 @@ class AudioAnalysisEngine(private val context: Context) {
         }.onFailure {
             Log.w("AudioAnalysisEngine", "Visualizer attach failed: ${it.message}")
             _statusText.value = "Session Visualizer unavailable (${it.message})"
+        }
+    }
+
+    private fun createConfiguredVisualizer(sessionId: Int): Visualizer {
+        return Visualizer(sessionId).apply {
+            captureSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024)
+            runCatching { scalingMode = Visualizer.SCALING_MODE_AS_PLAYED }
+            runCatching { measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS }
+            enabled = true
         }
     }
 

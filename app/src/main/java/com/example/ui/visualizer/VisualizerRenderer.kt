@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
@@ -14,8 +15,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
@@ -44,6 +47,7 @@ fun VisualizerCanvas(
     peaks: FloatArray,
     albumPrimary: Color? = null,
     albumSecondary: Color? = null,
+    albumBitmap: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
     VisualizerCanvas(
@@ -53,6 +57,7 @@ fun VisualizerCanvas(
         peaks = peaks,
         albumPrimary = albumPrimary,
         albumSecondary = albumSecondary,
+        albumBitmap = albumBitmap,
         modifier = modifier
     )
 }
@@ -65,9 +70,11 @@ fun VisualizerCanvas(
     peaks: FloatArray,
     albumPrimary: Color? = null,
     albumSecondary: Color? = null,
+    albumBitmap: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
     val glow = config.glowBlur.coerceIn(0f, 1f)
+    val albumImageBitmap = remember(albumBitmap) { albumBitmap?.asImageBitmap() }
     Box(modifier = modifier) {
         if (glow > 0.02f) {
             val blurRadius = (8f + glow * 20f).dp
@@ -84,6 +91,7 @@ fun VisualizerCanvas(
                     peaks = peaks,
                     albumPrimary = albumPrimary,
                     albumSecondary = albumSecondary,
+                    albumImageBitmap = albumImageBitmap,
                     isGlowPass = true
                 )
             }
@@ -96,6 +104,7 @@ fun VisualizerCanvas(
                 peaks = peaks,
                 albumPrimary = albumPrimary,
                 albumSecondary = albumSecondary,
+                albumImageBitmap = albumImageBitmap,
                 isGlowPass = false
             )
         }
@@ -283,6 +292,7 @@ fun DrawScope.renderVisualizerFrame(
     peaks: FloatArray,
     albumPrimary: Color? = null,
     albumSecondary: Color? = null,
+    albumImageBitmap: ImageBitmap? = null,
     isGlowPass: Boolean = false
 ) {
     val rawPalette = resolveVisualizerPalette(config, albumPrimary, albumSecondary)
@@ -370,7 +380,14 @@ fun DrawScope.renderVisualizerFrame(
         VisualizerStyle.AUTO_MINIMAL -> drawAutoMinimal(frame, palette, intensity, phase)
         VisualizerStyle.STEREO_LED_VERTICAL -> drawStereoLedVertical(frame, peaks, intensity, isGlowPass, glow)
         VisualizerStyle.STEREO_LED_HORIZONTAL -> drawStereoLedHorizontal(frame, peaks, intensity, isGlowPass, glow)
-        VisualizerStyle.ANALOG_STEREO_VU -> drawAnalogStereoVu(frame, peaks, intensity, isGlowPass, glow)
+        VisualizerStyle.ANALOG_STEREO_VU -> drawAnalogStereoVu(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow,
+            albumImageBitmap = if (config.showAlbumArtBg && !config.useOledBlackBg) albumImageBitmap else null
+        )
     }
 }
 

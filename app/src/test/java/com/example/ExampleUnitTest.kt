@@ -5,12 +5,16 @@ import com.example.audio.FftProcessor
 import com.example.data.remote.LrcParser
 import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AudioInputSource
+import com.example.model.LyricFontSize
+import com.example.model.LyricTransitionEffect
 import com.example.model.PlaybackStatus
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.service.MediaSessionBridge
+import com.example.ui.lyrics.containsRtlScript
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -135,8 +139,68 @@ class ExampleUnitTest {
         assertEquals(monoFrame.leftLevel, monoFrame.rightLevel, 0.001f)
         assertTrue("Expected ~ -6.02 dB from sample 13, got ${monoFrame.leftDb}", monoFrame.leftDb in -6.5f..-5.8f)
 
-        val measuredFrame = fft.processFftBytes(fftBytes, waveBytes, measuredPeakDb = -12.4f)
+        val measuredFrame = fft.processFftBytes(
+            fftBytes,
+            waveBytes,
+            measuredPeakDb = -12.4f,
+            measuredRmsDb = -19.8f
+        )
         assertEquals(-12.4f, measuredFrame.leftDb, 0.01f)
         assertEquals(-12.4f, measuredFrame.rightDb, 0.01f)
+        assertEquals(-19.8f, measuredFrame.leftRmsDb, 0.01f)
+        assertEquals(-19.8f, measuredFrame.rightRmsDb, 0.01f)
+    }
+
+    @Test
+    fun peakVsRmsDistinguishesInstantaneousSpikesFromAverageSignalEnergy() {
+        val fft = FftProcessor(1024, 44100)
+        // Left: full-scale sine wave (Peak ~ 0 dB, RMS ~ -3.01 dB)
+        // Right: single transient impulse at half scale (Peak ~ -6.02 dB, RMS much lower ~ -36 dB)
+        val pcmStereo = ShortArray(1024 * 2) { idx ->
+            val frameIdx = idx / 2
+            val ch = idx % 2
+            if (ch == 0) {
+                (sin(2.0 * PI * 1000.0 * frameIdx / 44100.0) * 32767.0).toInt().toShort()
+            } else {
+                if (frameIdx == 100) 16384 else 0
+            }
+        }
+        val frame = fft.processInterleavedPcm16(pcmStereo, pcmStereo.size, channels = 2)
+        assertTrue(frame.isTrueStereo)
+        // Left channel sine: Peak ~ 0 dB, RMS ~ -3.01 dB
+        assertTrue("Expected left Peak ~ 0 dB, got ${frame.leftDb}", frame.leftDb >= -0.5f)
+        assertTrue("Expected left RMS ~ -3.01 dB, got ${frame.leftRmsDb}", frame.leftRmsDb in -3.5f..-2.6f)
+        assertTrue(frame.leftRmsDb < frame.leftDb)
+
+        // Right channel impulse: Peak ~ -6.02 dB, RMS < -30 dB
+        assertTrue("Expected right Peak ~ -6.02 dB, got ${frame.rightDb}", frame.rightDb in -6.2f..-5.9f)
+        assertTrue("Expected right RMS < -30 dB for single impulse, got ${frame.rightRmsDb}", frame.rightRmsDb < -30f)
+        assertTrue(frame.rightRmsLevel < frame.rightLevel)
+
+        // Mono visualizer byte fallback: transient spike yields higher Peak than RMS
+        val fftBytes = ByteArray(128) { 10 }
+        val transientWave = ByteArray(1024) { idx -> if (idx == 13) 192.toByte() else 128.toByte() }
+        val monoTransient = fft.processFftBytes(fftBytes, transientWave)
+        assertTrue("Expected mono Peak ~ -6.02 dB, got ${monoTransient.peakDb}", monoTransient.peakDb in -6.5f..-5.8f)
+        assertTrue("Expected mono RMS < -30 dB, got ${monoTransient.rmsDb}", monoTransient.rmsDb < -30f)
+        assertTrue(monoTransient.leftRmsLevel < monoTransient.leftLevel)
+    }
+
+    @Test
+    fun lyricFontSizesEffectsAndRtlDetectionWorkCorrectly() {
+        assertEquals(LyricFontSize.BIG, LyricFontSize.NORMAL.next())
+        assertEquals(LyricFontSize.VERY_BIG, LyricFontSize.BIG.next())
+        assertEquals(LyricFontSize.NORMAL, LyricFontSize.VERY_BIG.next())
+
+        assertEquals(LyricTransitionEffect.FADE, LyricTransitionEffect.NORMAL.next())
+        assertEquals(LyricTransitionEffect.SLIDE_RTL, LyricTransitionEffect.FADE.next())
+        assertEquals(LyricTransitionEffect.FLOW, LyricTransitionEffect.SLIDE_RTL.next())
+        assertEquals(LyricTransitionEffect.NORMAL, LyricTransitionEffect.FLOW.next())
+
+        // Farsi & Arabic detection
+        assertTrue(containsRtlScript("سلام دنیا"))
+        assertTrue(containsRtlScript("پژمان و گلبانگ"))
+        assertTrue(containsRtlScript("مرحبا بالعالم"))
+        assertFalse(containsRtlScript("Hello world 123"))
     }
 }
