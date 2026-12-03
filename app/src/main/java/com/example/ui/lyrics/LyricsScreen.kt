@@ -91,7 +91,7 @@ fun LyricsScreen(
     lyricsState: LyricsUiState,
     autoLyricsEnabled: Boolean,
     lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
-    lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.NORMAL,
+    lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.FLOW,
     onSetAutoLyrics: (Boolean) -> Unit,
     onRefreshLyrics: (String, String, Int) -> Unit,
     onAdjustOffset: (Long) -> Unit,
@@ -495,7 +495,7 @@ private fun LyricsListContent(
                     CompositionLocalProvider(
                         LocalLayoutDirection provides if (lineIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
                     ) {
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
@@ -512,13 +512,11 @@ private fun LyricsListContent(
                                     scaleY = animatedScale
                                     alpha = animatedAlpha
                                     transformOrigin = TransformOrigin(
-                                        pivotFractionX = if (lineIsRtl) 1f else 0f,
+                                        pivotFractionX = 0.5f,
                                         pivotFractionY = 0.5f
                                     )
                                 }
-                                .testTag("lyric_line_$index"),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .testTag("lyric_line_$index")
                         ) {
                             if (!isFullscreen) {
                                 Text(
@@ -526,7 +524,8 @@ private fun LyricsListContent(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
                                     color = if (isActive) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.align(Alignment.CenterStart)
                                 )
                             }
                             Text(
@@ -545,9 +544,12 @@ private fun LyricsListContent(
                                         textDirection = if (lineIsRtl) TextDirection.Rtl else TextDirection.Content
                                     )
                                 },
-                                textAlign = TextAlign.Start,
+                                textAlign = TextAlign.Center,
                                 color = animatedColor,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = if (isFullscreen) 4.dp else 44.dp)
+                                    .align(Alignment.Center)
                             )
                         }
                     }

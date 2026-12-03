@@ -144,6 +144,7 @@ fun AnimatedLyricLineBanner(
         ) {
             AnimatedContent(
                 targetState = lyricText,
+                contentAlignment = Alignment.Center,
                 transitionSpec = {
                     when (transitionEffect) {
                         LyricTransitionEffect.NORMAL -> {
@@ -187,7 +188,7 @@ fun AnimatedLyricLineBanner(
                             fontWeight = FontWeight.SemiBold,
                             textDirection = if (lineRtl) TextDirection.Rtl else TextDirection.Content
                         ),
-                        textAlign = if (lineRtl) TextAlign.Start else TextAlign.Start,
+                        textAlign = TextAlign.Center,
                         color = textColor,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,

@@ -30,10 +30,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -83,6 +85,7 @@ import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.ui.lyrics.AnimatedLyricLineBanner
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.VisualizerCanvas
 import kotlinx.coroutines.delay
@@ -269,38 +272,12 @@ fun CarDashboardScreen(
                         .then(if (isFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
                 ) {
                     val isWide = maxWidth > maxHeight
+                    val landscapeMaxW = (maxWidth * 0.44f).coerceAtLeast(180.dp)
+                    val landscapeMaxH = (maxHeight * 0.44f).coerceAtLeast(110.dp)
 
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showHud && showTopBar,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
-                        ) {
-                            CarAutoTopBar(
-                                config = config,
-                                isFullscreen = isFullscreen,
-                                onToggleFavorite = { idx ->
-                                    topBarInteractionTick++
-                                    onToggleFavorite(idx)
-                                },
-                                onSetFavoritesOnly = { enabled ->
-                                    topBarInteractionTick++
-                                    onSetFavoritesOnly(enabled)
-                                },
-                                onToggleFullscreen = {
-                                    topBarInteractionTick++
-                                    onSetFullscreen(!isFullscreen)
-                                },
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
-                        }
-
+                    val visualizerTouchBox: @Composable (Modifier) -> Unit = { boxModifier ->
                         Box(
-                            modifier = Modifier
-                                .weight(1f)
+                            modifier = boxModifier
                                 .fillMaxWidth()
                                 .clipToBounds()
                                 .testTag("visualizer_touch_surface")
@@ -359,7 +336,9 @@ fun CarDashboardScreen(
                             if (config.showAlbumArtBg &&
                                 albumBitmap != null &&
                                 !config.useOledBlackBg &&
-                                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU
+                                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU &&
+                                config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
+                                config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
                             ) {
                                 Image(
                                     bitmap = albumBitmap.asImageBitmap(),
@@ -382,7 +361,9 @@ fun CarDashboardScreen(
 
                             val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
                                 config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
-                                config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU
+                                config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU ||
+                                config.activeStyle == VisualizerStyle.VFD_STEREO_VU ||
+                                config.activeStyle == VisualizerStyle.GOLD_WATTS_VU
                             if (showHud &&
                                 isStereoStyle &&
                                 activeSource == AudioInputSource.EXTERNAL_SESSION &&
@@ -503,31 +484,131 @@ fun CarDashboardScreen(
                                 }
                             }
                         }
+                    }
 
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showHud,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
+                    if (isWide) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            visualizerTouchBox(Modifier.fillMaxSize())
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showHud && showTopBar,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically(),
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            ) {
+                                CarAutoTopBar(
+                                    config = config,
+                                    isFullscreen = isFullscreen,
+                                    onToggleFavorite = { idx ->
+                                        topBarInteractionTick++
+                                        onToggleFavorite(idx)
+                                    },
+                                    onSetFavoritesOnly = { enabled ->
+                                        topBarInteractionTick++
+                                        onSetFavoritesOnly(enabled)
+                                    },
+                                    onToggleFullscreen = {
+                                        topBarInteractionTick++
+                                        onSetFullscreen(!isFullscreen)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            if (showHud && config.showLyricsOverlay && !currentLyric.isNullOrBlank()) {
+                                AnimatedLyricLineBanner(
+                                    lyricText = currentLyric,
+                                    fontSize = config.lyricFontSize,
+                                    transitionEffect = config.lyricTransitionEffect,
+                                    onCycleFontSize = onCycleLyricFontSize,
+                                    onCycleTransitionEffect = onCycleLyricTransitionEffect,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = if (showTopBar) 62.dp else 12.dp, start = 16.dp, end = 16.dp)
+                                        .widthIn(max = (this@BoxWithConstraints.maxWidth * 0.64f).coerceAtLeast(240.dp))
+                                )
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showHud,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(10.dp)
+                                    .widthIn(max = landscapeMaxW)
+                                    .heightIn(max = landscapeMaxH)
+                            ) {
+                                CarCompactLandscapeControlsBox(
+                                    playback = playback,
+                                    activeSource = activeSource,
+                                    albumBitmap = albumBitmap,
+                                    onPrevTrack = onPrevTrack,
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onNextTrack = onNextTrack,
+                                    onSeekTo = onSeekTo,
+                                    onNavigateVisualizerStyles = onNavigateVisualizerStyles,
+                                    onNavigateLyrics = onNavigateLyrics,
+                                    onNavigateSettings = onNavigateSettings
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CarAutoBottomDeck(
-                                isWide = isWide,
-                                config = config,
-                                playback = playback,
-                                currentDevice = currentDevice,
-                                activeSource = activeSource,
-                                albumBitmap = albumBitmap,
-                                currentLyric = currentLyric,
-                                onPrevTrack = onPrevTrack,
-                                onTogglePlayPause = onTogglePlayPause,
-                                onNextTrack = onNextTrack,
-                                onSeekTo = onSeekTo,
-                                onNavigateVisualizerStyles = onNavigateVisualizerStyles,
-                                onNavigateLyrics = onNavigateLyrics,
-                                onNavigateSettings = onNavigateSettings,
-                                onCycleLyricFontSize = onCycleLyricFontSize,
-                                onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showHud && showTopBar,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                CarAutoTopBar(
+                                    config = config,
+                                    isFullscreen = isFullscreen,
+                                    onToggleFavorite = { idx ->
+                                        topBarInteractionTick++
+                                        onToggleFavorite(idx)
+                                    },
+                                    onSetFavoritesOnly = { enabled ->
+                                        topBarInteractionTick++
+                                        onSetFavoritesOnly(enabled)
+                                    },
+                                    onToggleFullscreen = {
+                                        topBarInteractionTick++
+                                        onSetFullscreen(!isFullscreen)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+
+                            visualizerTouchBox(Modifier.weight(1f))
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showHud,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                CarAutoBottomDeck(
+                                    isWide = false,
+                                    config = config,
+                                    playback = playback,
+                                    currentDevice = currentDevice,
+                                    activeSource = activeSource,
+                                    albumBitmap = albumBitmap,
+                                    currentLyric = currentLyric,
+                                    onPrevTrack = onPrevTrack,
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onNextTrack = onNextTrack,
+                                    onSeekTo = onSeekTo,
+                                    onNavigateVisualizerStyles = onNavigateVisualizerStyles,
+                                    onNavigateLyrics = onNavigateLyrics,
+                                    onNavigateSettings = onNavigateSettings,
+                                    onCycleLyricFontSize = onCycleLyricFontSize,
+                                    onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
                         }
                     }
                 }

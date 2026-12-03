@@ -99,7 +99,7 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: LyricFontSize.NORMAL,
             lyricTransitionEffect = prefs[Keys.LYRIC_TRANSITION_EFFECT]?.let {
                 runCatching { LyricTransitionEffect.valueOf(it) }.getOrNull()
-            } ?: LyricTransitionEffect.NORMAL,
+            } ?: LyricTransitionEffect.FLOW,
             themeStyle = prefs[Keys.THEME_STYLE]?.let {
                 runCatching { AppThemeStyle.valueOf(it) }.getOrNull()
             } ?: AppThemeStyle.DARK_STUDIO,

@@ -15,6 +15,20 @@
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <queries>
+        <package android:name="com.maxmpz.audioplayer" />
+        <package android:name="com.maxmpz.audioplayer.unlock" />
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+        <intent>
+            <action android:name="com.maxmpz.audioplayer.API_COMMAND" />
+        </intent>
+        <provider android:authorities="com.maxmpz.audioplayer.data" />
+        <provider android:authorities="com.maxmpz.audioplayer.aa" />
+        <provider android:authorities="com.maxmpz.audioplayer" />
+    </queries>
+
     <application
         android:name=".AAVisualizerApp"
         android:allowBackup="true"

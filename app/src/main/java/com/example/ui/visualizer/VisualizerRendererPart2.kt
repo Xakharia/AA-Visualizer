@@ -447,7 +447,7 @@ private fun updateStereoPeakState(
     )
 }
 
-private fun updateStereoRmsState(
+internal fun updateStereoRmsState(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
     intensity: Float,
@@ -515,7 +515,7 @@ private fun updateStereoRmsState(
     )
 }
 
-private data class StereoLevels(
+internal data class StereoLevels(
     val left: Float,
     val right: Float,
     val leftPeak: Float,
@@ -527,7 +527,7 @@ private data class StereoLevels(
     val isTrueStereo: Boolean
 )
 
-private fun formatDbReadout(db: Float): String {
+internal fun formatDbReadout(db: Float): String {
     return if (db <= -59.5f) {
         "-∞ dB"
     } else if (db >= -0.05f) {

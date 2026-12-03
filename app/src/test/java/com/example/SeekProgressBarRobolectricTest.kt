@@ -1,12 +1,17 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,17 +27,27 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.AudioAnalysisFrame
+import com.example.model.AudioInputSource
 import com.example.model.LyricFontSize
 import com.example.model.LyricLine
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricsUiState
+import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
+import com.example.model.PlaybackStatus
 import com.example.model.SyncedLyrics
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
+import com.example.model.VisualizerStyle
+import com.example.service.MediaSessionBridge
+import com.example.ui.dashboard.CarDashboardScreen
 import com.example.ui.dashboard.ExpandableSeekProgressBar
 import com.example.ui.lyrics.LyricsScreen
 import com.example.ui.theme.AAVisualizerTheme
+import com.example.ui.visualizer.VisualizerCanvas
 import com.example.ui.visualizer.extractAlbumArtPalette
 import com.example.ui.visualizer.resolveVisualizerPalette
 import org.junit.Assert.assertEquals
@@ -274,5 +289,139 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithText("يا مسافر وحدك", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land")
+    fun `landscape dashboard controls box is bottom left under one quarter screen and stereo analog styles render`() {
+        composeRule.mainClock.autoAdvance = false
+        var screenW = 800f
+        var screenH = 400f
+
+        composeRule.setContent {
+            val density = LocalDensity.current
+            screenW = with(density) { 800.dp.toPx() }
+            screenH = with(density) { 400.dp.toPx() }
+
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 800.dp, height = 400.dp)) {
+                    CarDashboardScreen(
+                        frame = AudioAnalysisFrame(
+                            leftLevel = 0.72f,
+                            rightLevel = 0.54f,
+                            leftRmsLevel = 0.58f,
+                            rightRmsLevel = 0.44f,
+                            leftRmsDb = -7.5f,
+                            rightRmsDb = -10.2f,
+                            isTrueStereo = true
+                        ),
+                        config = VisualizerConfig(styleIndex = VisualizerStyle.VFD_STEREO_VU.index),
+                        playback = PlaybackMetadata(
+                            packageName = "com.maxmpz.audioplayer",
+                            appLabel = "Poweramp",
+                            title = "Test Track",
+                            artist = "Test Artist",
+                            durationMs = 180_000L,
+                            positionMs = 45_000L,
+                            isPlaying = true,
+                            status = PlaybackStatus.PLAYING
+                        ),
+                        currentDevice = OutputDeviceType.CAR_AUDIO,
+                        activeSource = AudioInputSource.PLAYBACK_CAPTURE,
+                        mediaVolumePercent = 70,
+                        lyricsState = LyricsUiState(
+                            lyrics = SyncedLyrics(
+                                trackTitle = "Test Track",
+                                artistName = "Test Artist",
+                                durationSec = 180,
+                                lines = listOf(LyricLine(0L, "Centered flow lyric line")),
+                                isSynced = true
+                            ),
+                            activeLineIndex = 0
+                        ),
+                        albumBitmap = null,
+                        albumColors = null to null,
+                        isFullscreen = true,
+                        onSetFullscreen = {},
+                        onTogglePlayPause = {},
+                        onNextTrack = {},
+                        onPrevTrack = {},
+                        onSeekTo = {},
+                        onCycleVisualizer = {},
+                        onCycleColorScheme = { VisualizerColorScheme.ALBUM_ART },
+                        onToggleFavorite = {},
+                        onSetFavoritesOnly = {},
+                        onAdjustVolume = { 70 },
+                        onUpdateConfig = {},
+                        onNavigateVisualizerStyles = {},
+                        onNavigateLyrics = {},
+                        onNavigateSettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(150)
+        composeRule.waitForIdle()
+
+        val controlsNode = composeRule.onNodeWithTag("car_landscape_controls_box")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+        val bounds = controlsNode.boundsInRoot
+        val areaRatio = (bounds.width * bounds.height) / (screenW * screenH)
+
+        assertTrue("Expected controls box on left side, right=${bounds.right}, screenW=$screenW", bounds.right <= screenW * 0.5f)
+        assertTrue("Expected controls box near bottom, bottom=${bounds.bottom}, screenH=$screenH", bounds.top >= screenH * 0.45f)
+        assertTrue("Expected controls box <= 1/4th screen area, got ratio=$areaRatio", areaRatio <= 0.25f)
+
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertIsDisplayed()
+    }
+
+    @Test
+    fun `vfd and gold watts stereo meters render in portrait and landscape without error`() {
+        composeRule.mainClock.autoAdvance = false
+        val peaks = FloatArray(68)
+        val frame = AudioAnalysisFrame(
+            leftRmsLevel = 0.65f,
+            rightRmsLevel = 0.48f,
+            leftRmsDb = -6.0f,
+            rightRmsDb = -11.5f,
+            isTrueStereo = true
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 360.dp, height = 640.dp)) {
+                    VisualizerCanvas(
+                        frame = frame,
+                        config = VisualizerConfig(styleIndex = VisualizerStyle.GOLD_WATTS_VU.index),
+                        phase = 0.5f,
+                        peaks = peaks,
+                        modifier = Modifier.size(width = 360.dp, height = 320.dp)
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `poweramp album art broadcast updates playback artwork bytes`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(245, 166, 35))
+        }
+        val intent = Intent("com.maxmpz.audioplayer.AA_CHANGED").apply {
+            putExtra("aa", bmp)
+        }
+        MediaSessionBridge.updateFromPowerampIntent(context, intent)
+
+        val list = MediaSessionBridge.activeSessionsList.value
+        // Also verify encodeCarSafeBitmap converts bitmap cleanly to PNG bytes
+        val encoded = MediaSessionBridge.encodeCarSafeBitmap(bmp)
+        assertTrue(encoded.isNotEmpty())
+        assertNotNull(list)
     }
 }

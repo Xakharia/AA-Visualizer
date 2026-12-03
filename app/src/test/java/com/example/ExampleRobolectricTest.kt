@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
         // Navigate across Styles/Favorites, Lyrics, Engine & FPS settings
         composeRule.onNodeWithTag("nav_visualizer").performClick()
         composeRule.mainClock.advanceTimeBy(250)
-        composeRule.onNodeWithText("27 Visualizer Engines").assertIsDisplayed()
+        composeRule.onNodeWithText("29 Visualizer Engines").assertIsDisplayed()
         composeRule.onNodeWithTag("favorites_only_chip")
             .performScrollTo()
             .assertIsDisplayed()

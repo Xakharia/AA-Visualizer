@@ -23,22 +23,24 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas27UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas29UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(27, styles.size)
-        assertEquals(27, styles.map { it.index }.distinct().size)
+        assertEquals(29, styles.size)
+        assertEquals(29, styles.map { it.index }.distinct().size)
         assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[24])
         assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[25])
         assertEquals(VisualizerStyle.ANALOG_STEREO_VU, styles[26])
+        assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[27])
+        assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[28])
 
-        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 26), favoritesOnlyMode = false)
-        assertEquals(27, cfgAll.displayableStyles().size)
+        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 28), favoritesOnlyMode = false)
+        assertEquals(29, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
-        assertEquals(listOf(2, 5, 26), cfgFavOnly.displayableStyles().map { it.index })
+        assertEquals(listOf(2, 5, 28), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(27, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(29, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test
@@ -191,6 +193,8 @@ class ExampleUnitTest {
         assertEquals(LyricFontSize.BIG, LyricFontSize.NORMAL.next())
         assertEquals(LyricFontSize.VERY_BIG, LyricFontSize.BIG.next())
         assertEquals(LyricFontSize.NORMAL, LyricFontSize.VERY_BIG.next())
+
+        assertEquals(LyricTransitionEffect.FLOW, VisualizerConfig().lyricTransitionEffect)
 
         assertEquals(LyricTransitionEffect.FADE, LyricTransitionEffect.NORMAL.next())
         assertEquals(LyricTransitionEffect.SLIDE_RTL, LyricTransitionEffect.FADE.next())

@@ -388,6 +388,20 @@ fun DrawScope.renderVisualizerFrame(
             glow = glow,
             albumImageBitmap = if (config.showAlbumArtBg && !config.useOledBlackBg) albumImageBitmap else null
         )
+        VisualizerStyle.VFD_STEREO_VU -> drawVfdStereoVu(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow
+        )
+        VisualizerStyle.GOLD_WATTS_VU -> drawGoldWattsStereoVu(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow
+        )
     }
 }
 

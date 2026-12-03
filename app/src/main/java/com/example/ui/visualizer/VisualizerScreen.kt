@@ -322,7 +322,9 @@ fun VisualizerScreen(
 
                 val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
                     config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
-                    config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU
+                    config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU ||
+                    config.activeStyle == VisualizerStyle.VFD_STEREO_VU ||
+                    config.activeStyle == VisualizerStyle.GOLD_WATTS_VU
                 if (isStereoStyle &&
                     activeSource == AudioInputSource.EXTERNAL_SESSION &&
                     !dismissedStereoCapturePrompt &&
@@ -441,7 +443,9 @@ private fun VisualizerStageCard(
             if (config.showAlbumArtBg &&
                 albumBitmap != null &&
                 !config.useOledBlackBg &&
-                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU
+                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU &&
+                config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
+                config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
             ) {
                 Image(
                     bitmap = albumBitmap.asImageBitmap(),
@@ -981,7 +985,9 @@ private fun FullscreenVisualizerStage(
             if (config.showAlbumArtBg &&
                 albumBitmap != null &&
                 !config.useOledBlackBg &&
-                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU
+                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU &&
+                config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
+                config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
             ) {
                 Image(
                     bitmap = albumBitmap.asImageBitmap(),

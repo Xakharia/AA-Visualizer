@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -272,6 +274,154 @@ internal fun CarAutoBottomDeck(
 }
 
 @Composable
+internal fun CarCompactLandscapeControlsBox(
+    playback: PlaybackMetadata,
+    activeSource: AudioInputSource,
+    albumBitmap: Bitmap?,
+    onPrevTrack: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNextTrack: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onNavigateVisualizerStyles: () -> Unit,
+    onNavigateLyrics: () -> Unit,
+    onNavigateSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.testTag("car_landscape_controls_box"),
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AlbumThumb(albumBitmap, sizeDp = 34)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = playback.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subLine = listOf(playback.artist, playback.album)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                        .ifEmpty { activeSource.label }
+                    Text(
+                        text = subLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.74f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (playback.durationMs > 0L) {
+                ExpandableSeekProgressBar(
+                    positionMs = playback.positionMs,
+                    durationMs = playback.durationMs,
+                    onSeekTo = onSeekTo,
+                    compact = true
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onPrevTrack,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .testTag("prev_track_button")
+                    ) {
+                        Icon(
+                            Icons.Default.SkipPrevious,
+                            contentDescription = "Previous track",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black)
+                            .border(1.5.dp, Color(0xFF2196F3), CircleShape)
+                            .testTag("play_pause_button")
+                    ) {
+                        Icon(
+                            if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onNextTrack,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .testTag("next_track_button")
+                    ) {
+                        Icon(
+                            Icons.Default.SkipNext,
+                            contentDescription = "Next track",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onNavigateVisualizerStyles,
+                        modifier = Modifier.size(34.dp).testTag("auto_nav_visualizer")
+                    ) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = "Visualizers & Favorites", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = onNavigateLyrics,
+                        modifier = Modifier.size(34.dp).testTag("auto_nav_lyrics")
+                    ) {
+                        Icon(Icons.Default.Lyrics, contentDescription = "Synced Lyrics", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = onNavigateSettings,
+                        modifier = Modifier.size(34.dp).testTag("auto_nav_settings")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = "Engine & Settings", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlbumThumb(bitmap: Bitmap?, sizeDp: Int) {
     Surface(
         modifier = Modifier.size(sizeDp.dp),
@@ -338,7 +488,8 @@ fun ExpandableSeekProgressBar(
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    textColor: Color = Color.White
+    textColor: Color = Color.White,
+    compact: Boolean = false
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
     val baseFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -360,15 +511,15 @@ fun ExpandableSeekProgressBar(
     val displayedPosMs = (displayedFraction * safeDuration).toLong()
 
     val trackHeight by animateDpAsState(
-        targetValue = if (isExpanded) 12.dp else 4.dp,
+        targetValue = if (isExpanded) 10.dp else 4.dp,
         label = "seekTrackHeight"
     )
     val thumbSize by animateDpAsState(
-        targetValue = if (isExpanded) 20.dp else 0.dp,
+        targetValue = if (isExpanded) (if (compact) 16.dp else 20.dp) else 0.dp,
         label = "seekThumbSize"
     )
     val pillPaddingV by animateDpAsState(
-        targetValue = if (isExpanded) 8.dp else 2.dp,
+        targetValue = if (isExpanded) (if (compact) 4.dp else 8.dp) else (if (compact) 0.dp else 2.dp),
         label = "seekPillPadding"
     )
 
@@ -385,14 +536,14 @@ fun ExpandableSeekProgressBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isExpanded) 10.dp else 0.dp, vertical = pillPaddingV),
+                .padding(horizontal = if (isExpanded) 8.dp else 0.dp, vertical = pillPaddingV),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = formatMs(displayedPosMs),
                 fontFamily = JetBrainsMonoFontFamily,
-                fontSize = if (isExpanded) 13.sp else 11.sp,
+                fontSize = if (isExpanded) (if (compact) 11.sp else 13.sp) else (if (compact) 10.sp else 11.sp),
                 color = if (isExpanded) accentBlue else textColor.copy(alpha = 0.78f),
                 modifier = Modifier.testTag("playback_progress_position")
             )
@@ -400,7 +551,7 @@ fun ExpandableSeekProgressBar(
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(if (compact) 28.dp else 48.dp)
                     .testTag("playback_progress_bar")
                     .semantics {
                         progressBarRangeInfo = ProgressBarRangeInfo(displayedFraction, 0f..1f)
@@ -481,7 +632,7 @@ fun ExpandableSeekProgressBar(
             Text(
                 text = formatMs(safeDuration),
                 fontFamily = JetBrainsMonoFontFamily,
-                fontSize = if (isExpanded) 13.sp else 11.sp,
+                fontSize = if (isExpanded) (if (compact) 11.sp else 13.sp) else (if (compact) 10.sp else 11.sp),
                 color = textColor.copy(alpha = if (isExpanded) 0.92f else 0.75f)
             )
         }

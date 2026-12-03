@@ -44,7 +44,9 @@ enum class VisualizerStyle(
     AUTO_MINIMAL(23, "Auto Horizon", VisualizerCategory.RADIAL, "Low-distraction automotive pulse & horizon"),
     STEREO_LED_VERTICAL(24, "Stereo LED (Vertical)", VisualizerCategory.RETRO, "Vertical stereo blue LED meter with top 2 red peak LEDs"),
     STEREO_LED_HORIZONTAL(25, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
-    ANALOG_STEREO_VU(26, "Analog Stereo VU", VisualizerCategory.RETRO, "Warm backlit twin analog level meters with swinging needles")
+    ANALOG_STEREO_VU(26, "Analog Stereo VU", VisualizerCategory.RETRO, "Warm backlit twin analog level meters with swinging needles"),
+    VFD_STEREO_VU(27, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
+    GOLD_WATTS_VU(28, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)")
 }
 
 enum class VisualizerColorScheme(val label: String) {
@@ -122,7 +124,7 @@ data class VisualizerConfig(
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,
     val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
-    val lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.NORMAL,
+    val lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.FLOW,
     val themeStyle: AppThemeStyle = AppThemeStyle.DARK_STUDIO,
     val customAccentHex: Long = 0xFF00E5FF,
     val carScreenPreset: CarScreenPreset = CarScreenPreset.DEVICE_NATIVE,
